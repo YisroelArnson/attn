@@ -189,6 +189,13 @@ export function validateUpdateInput(
     patch.snoozedUntil = record.snoozedUntil as number | null;
   }
 
+  if (record.pinnedAt !== undefined) {
+    if (record.pinnedAt !== null && (typeof record.pinnedAt !== "number" || !Number.isFinite(record.pinnedAt))) {
+      return { ok: false, error: "pinnedAt must be a unix ms number or null" };
+    }
+    patch.pinnedAt = record.pinnedAt as number | null;
+  }
+
   if (record.reply !== undefined) {
     const reply = cleanOptionalString(record.reply, "reply", MAX_REPLY_LEN);
     if (!reply.ok) return reply;
@@ -201,20 +208,29 @@ export function validateUpdateInput(
 export function validateCreateInviteInput(
   body: unknown
 ): { ok: true; value: { name: string; role: AgentRole; project: string | null; ttlMinutes: number } } | { ok: false; error: string } {
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
+  const record =
+    body === undefined || body === null
+      ? {}
+      : typeof body === "object" && !Array.isArray(body)
+        ? (body as Record<string, unknown>)
+        : null;
+  if (!record) {
     return { ok: false, error: "Request body must be a JSON object" };
   }
-  const record = body as Record<string, unknown>;
 
-  if (typeof record.name !== "string" || !record.name.trim()) {
-    return { ok: false, error: "name is required (e.g. 'grokbot')" };
-  }
-  const name = record.name.trim();
-  if (name.length > MAX_META_LEN) {
-    return { ok: false, error: `name exceeds ${MAX_META_LEN} characters` };
+  let name = "";
+  if (record.name !== undefined && record.name !== null) {
+    if (typeof record.name !== "string") {
+      return { ok: false, error: "name must be a string" };
+    }
+    name = record.name.trim();
+    if (name.length > MAX_META_LEN) {
+      return { ok: false, error: `name exceeds ${MAX_META_LEN} characters` };
+    }
   }
 
-  const rawRole = (record.role ?? "write") as string;
+  // Default to "read_own" (Standard: post + read its own items)
+  const rawRole = (record.role ?? "read_own") as string;
   if (!VALID_ROLES.has(rawRole as AgentRole)) {
     return { ok: false, error: "role must be 'write', 'read_own', 'read_all', or 'admin'" };
   }
@@ -240,6 +256,19 @@ export function validateCreateInviteInput(
       ttlMinutes,
     },
   };
+}
+
+export function validateClaimInviteInput(
+  body: unknown
+): { ok: true; value: { name: string | null } } | { ok: false; error: string } {
+  if (body === undefined || body === null) return { ok: true, value: { name: null } };
+  if (typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, error: "Request body must be a JSON object" };
+  }
+  const record = body as Record<string, unknown>;
+  const name = cleanOptionalString(record.name, "name", MAX_META_LEN);
+  if (!name.ok) return name;
+  return { ok: true, value: { name: name.value } };
 }
 
 export function validateUpdateAgentInput(

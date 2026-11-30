@@ -6,7 +6,7 @@ Any agent (Claude Code, Codex, Gemini, T3 Code, Grokbot, scripts, CI) sends a si
 
 ## Architecture
 
-- **`packages/core`** — Shared Hono API, 3-tier auth (write-only ingest, optional scoped agent read, owner full access), ETag/304 sync, and pluggable storage adapters (`Memory`, `D1`, `libSQL/Turso`, `Postgres/Neon`).
+- **`packages/core`** — Shared Hono API, fail-closed auth (`ATTN_OWNER_TOKEN` + `HttpOnly` cookie Web sessions + per-agent revocable `attn_bot_...` tokens via unfurl-safe single-use invites), ETag/304 sync, and pluggable storage adapters (`Memory`, `D1`, `libSQL/Turso`, `Postgres/Neon`).
 - **`apps/local`** — Instant zero-config local server powered by Node's built-in `node:sqlite`.
 - **`apps/cloudflare`** — Cloudflare Worker + D1 + Workers Static Assets (Web UI & API on one global edge URL).
 - **`apps/vercel`** — Vercel Functions + Turso (libSQL) or Neon Postgres + static Web UI.

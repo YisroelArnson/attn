@@ -10,13 +10,13 @@ const port = Number(process.env.PORT ?? 8787);
 const dbPath = process.env.ATTN_DB_PATH ?? resolve(__dirname, "../../../attn.db");
 const webDistDir = resolve(__dirname, "../../web/dist");
 
+const allowOpenLocal = process.env.ATTN_ALLOW_OPEN_LOCAL === "1" || !process.env.ATTN_OWNER_TOKEN;
 const store = new NodeSqliteQueueStore(dbPath);
 const app = createAttnApp({
   store,
   auth: {
     ownerToken: process.env.ATTN_OWNER_TOKEN,
-    writeKey: process.env.ATTN_WRITE_KEY,
-    agentReadToken: process.env.ATTN_AGENT_READ_TOKEN,
+    allowOpenLocal,
   },
 });
 
@@ -100,6 +100,7 @@ async function maybeSeed() {
       reply: null,
       seenAt: null,
       snoozedUntil: null,
+      pinnedAt: null,
       createdAt: s.createdAt,
       updatedAt: s.createdAt,
     });
@@ -111,9 +112,9 @@ await maybeSeed();
 serve({ fetch: app.fetch, port }, (info) => {
   console.log(`attn local server listening on http://localhost:${info.port}`);
   console.log(`SQLite DB: ${dbPath}`);
-  if (process.env.ATTN_WRITE_KEY) {
-    console.log(`Ingest URL: http://localhost:${info.port}/api/in/${process.env.ATTN_WRITE_KEY}`);
-  } else {
-    console.log(`Ingest URL: http://localhost:${info.port}/api/items`);
-  }
+  console.log(
+    process.env.ATTN_OWNER_TOKEN
+      ? "Auth: ATTN_OWNER_TOKEN required"
+      : "Auth: open local dev mode (set ATTN_OWNER_TOKEN to lock)"
+  );
 });

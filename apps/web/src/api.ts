@@ -1,13 +1,11 @@
 export type AttnKind = "update" | "question";
 export type AttnStatus = "open" | "done";
 export type AgentRole = "write" | "read_own" | "read_all" | "admin";
+export type SimpleAccess = "read_own" | "admin";
 
-export const AGENT_ROLE_OPTIONS: Array<{ value: AgentRole; label: string; hint: string }> = [
-  { value: "write", label: "Write only", hint: "Can post items; cannot read anything" },
-  { value: "read_own", label: "Write + Read own", hint: "Can post and read back only its own items" },
-  { value: "read_all", label: "Write + Read all", hint: "Can post and read the full queue (read-only)" },
-  { value: "admin", label: "Full access", hint: "Can post, read all, and mark items done" },
-];
+export function toSimpleAccess(role: AgentRole): SimpleAccess {
+  return role === "admin" || role === "read_all" ? "admin" : "read_own";
+}
 
 export interface AttnAgent {
   id: string;
@@ -35,6 +33,7 @@ export interface AttnInvite {
 export interface CreatedInviteResponse {
   invite: AttnInvite;
   claimUrl: string;
+  setupPrompt?: string;
   botPrompt: string;
   localAgentPrompt: string;
 }
@@ -52,13 +51,20 @@ export interface AttnItem {
   reply: string | null;
   seenAt: number | null;
   snoozedUntil: number | null;
+  pinnedAt: number | null;
   createdAt: number;
   updatedAt: number;
 }
 
 export interface ConnectionConfig {
-  baseUrl: string; // empty string = same origin
-  ownerToken: string;
+  baseUrl: string; // empty string = same origin (uses HttpOnly session cookie)
+  ownerToken: string; // only used for cross-origin custom server URLs or initial migration
+}
+
+export interface SessionStatus {
+  authenticated: boolean;
+  mode: "cookie" | "bearer" | "open-local" | "none";
+  configured: boolean;
 }
 
 const STORAGE_KEY = "attn.connection.v1";
@@ -80,9 +86,11 @@ export function loadConnection(): ConnectionConfig {
 }
 
 export function saveConnection(config: ConnectionConfig): void {
+  const cleanBase = config.baseUrl.trim().replace(/\/+$/, "");
+  // Never persist ownerToken in localStorage when using same-origin HttpOnly cookie auth
   const clean: ConnectionConfig = {
-    baseUrl: config.baseUrl.trim().replace(/\/+$/, ""),
-    ownerToken: config.ownerToken.trim(),
+    baseUrl: cleanBase,
+    ownerToken: cleanBase ? config.ownerToken.trim() : "",
   };
   localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
 }
@@ -99,11 +107,49 @@ function authHeaders(config: ConnectionConfig, extra?: Record<string, string>): 
   return headers;
 }
 
+function requestInit(config: ConnectionConfig, init: RequestInit = {}): RequestInit {
+  return {
+    ...init,
+    credentials: config.baseUrl ? "omit" : "same-origin",
+  };
+}
+
 export class UnauthorizedError extends Error {
   constructor() {
-    super("Unauthorized — enter your owner token in Settings.");
+    super("Sign in with your owner token in Settings.");
     this.name = "UnauthorizedError";
   }
+}
+
+export async function fetchSession(config: ConnectionConfig): Promise<SessionStatus> {
+  const res = await fetch(
+    apiUrl(config, `/api/session`),
+    requestInit(config, { headers: authHeaders(config) })
+  );
+  if (!res.ok) {
+    return { authenticated: false, mode: "none", configured: res.status !== 503 };
+  }
+  return (await res.json()) as SessionStatus;
+}
+
+export async function signInSession(config: ConnectionConfig, token: string): Promise<void> {
+  const res = await fetch(
+    apiUrl(config, `/api/session`),
+    requestInit(config, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: token.trim() }),
+    })
+  );
+  if (res.status === 401) throw new Error("Invalid owner token.");
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `Sign in failed (${res.status})`);
+  }
+}
+
+export async function signOutSession(config: ConnectionConfig): Promise<void> {
+  await fetch(apiUrl(config, `/api/session`), requestInit(config, { method: "DELETE" }));
 }
 
 export async function fetchItems(
@@ -111,7 +157,10 @@ export async function fetchItems(
   opts: { status: AttnStatus; etag?: string }
 ): Promise<{ notModified: true } | { notModified: false; items: AttnItem[]; etag: string | null }> {
   const headers = authHeaders(config, opts.etag ? { "If-None-Match": opts.etag } : undefined);
-  const res = await fetch(apiUrl(config, `/api/items?status=${opts.status}&limit=100`), { headers });
+  const res = await fetch(
+    apiUrl(config, `/api/items?status=${opts.status}&limit=100`),
+    requestInit(config, { headers })
+  );
   if (res.status === 304) {
     return { notModified: true };
   }
@@ -119,7 +168,8 @@ export async function fetchItems(
     throw new UnauthorizedError();
   }
   if (!res.ok) {
-    throw new Error(`Failed to fetch items (${res.status})`);
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? `Failed to fetch items (${res.status})`);
   }
   const data = (await res.json()) as { items: AttnItem[] };
   return {
@@ -129,16 +179,23 @@ export async function fetchItems(
   };
 }
 
-export async function patchItem(
-  config: ConnectionConfig,
-  id: string,
-  patch: { status?: AttnStatus; seenAt?: number | null; snoozedUntil?: number | null; reply?: string | null }
-): Promise<AttnItem> {
-  const res = await fetch(apiUrl(config, `/api/items/${encodeURIComponent(id)}`), {
-    method: "PATCH",
-    headers: authHeaders(config, { "Content-Type": "application/json" }),
-    body: JSON.stringify(patch),
-  });
+export interface ItemPatch {
+  status?: AttnStatus;
+  seenAt?: number | null;
+  snoozedUntil?: number | null;
+  pinnedAt?: number | null;
+  reply?: string | null;
+}
+
+export async function patchItem(config: ConnectionConfig, id: string, patch: ItemPatch): Promise<AttnItem> {
+  const res = await fetch(
+    apiUrl(config, `/api/items/${encodeURIComponent(id)}`),
+    requestInit(config, {
+      method: "PATCH",
+      headers: authHeaders(config, { "Content-Type": "application/json" }),
+      body: JSON.stringify(patch),
+    })
+  );
   if (res.status === 401) throw new UnauthorizedError();
   if (!res.ok) throw new Error(`Failed to update item (${res.status})`);
   const data = (await res.json()) as { item: AttnItem };
@@ -146,27 +203,33 @@ export async function patchItem(
 }
 
 export async function deleteItem(config: ConnectionConfig, id: string): Promise<void> {
-  const res = await fetch(apiUrl(config, `/api/items/${encodeURIComponent(id)}`), {
-    method: "DELETE",
-    headers: authHeaders(config),
-  });
+  const res = await fetch(
+    apiUrl(config, `/api/items/${encodeURIComponent(id)}`),
+    requestInit(config, {
+      method: "DELETE",
+      headers: authHeaders(config),
+    })
+  );
   if (res.status === 401) throw new UnauthorizedError();
   if (!res.ok) throw new Error(`Failed to delete item (${res.status})`);
 }
 
 export async function sendTestItem(config: ConnectionConfig, text: string, context: string): Promise<AttnItem> {
-  const res = await fetch(apiUrl(config, `/api/items`), {
-    method: "POST",
-    headers: authHeaders(config, { "Content-Type": "application/json" }),
-    body: JSON.stringify({
-      text,
-      context: context || null,
-      kind: "update",
-      source: context ? "attn-web" : "you",
-      project: context ? "test" : "Notes",
-      url: context ? window.location.origin : null,
-    }),
-  });
+  const res = await fetch(
+    apiUrl(config, `/api/items`),
+    requestInit(config, {
+      method: "POST",
+      headers: authHeaders(config, { "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        text,
+        context: context || null,
+        kind: "update",
+        source: context ? "attn-web" : "you",
+        project: context ? "test" : "Notes",
+        url: context ? window.location.origin : null,
+      }),
+    })
+  );
   if (res.status === 401) throw new UnauthorizedError();
   if (!res.ok) throw new Error(`Failed to send item (${res.status})`);
   const data = (await res.json()) as { item: AttnItem };
@@ -174,9 +237,12 @@ export async function sendTestItem(config: ConnectionConfig, text: string, conte
 }
 
 export async function fetchAgents(config: ConnectionConfig): Promise<AttnAgent[]> {
-  const res = await fetch(apiUrl(config, `/api/agents`), { headers: authHeaders(config) });
+  const res = await fetch(
+    apiUrl(config, `/api/agents`),
+    requestInit(config, { headers: authHeaders(config) })
+  );
   if (res.status === 401) throw new UnauthorizedError();
-  if (!res.ok) throw new Error(`Failed to load bots (${res.status})`);
+  if (!res.ok) throw new Error(`Failed to load agents (${res.status})`);
   const data = (await res.json()) as { agents: AttnAgent[] };
   return data.agents;
 }
@@ -186,28 +252,37 @@ export async function updateAgent(
   id: string,
   patch: { role?: AgentRole; revoked?: boolean; name?: string; project?: string | null }
 ): Promise<AttnAgent> {
-  const res = await fetch(apiUrl(config, `/api/agents/${encodeURIComponent(id)}`), {
-    method: "PATCH",
-    headers: authHeaders(config, { "Content-Type": "application/json" }),
-    body: JSON.stringify(patch),
-  });
+  const res = await fetch(
+    apiUrl(config, `/api/agents/${encodeURIComponent(id)}`),
+    requestInit(config, {
+      method: "PATCH",
+      headers: authHeaders(config, { "Content-Type": "application/json" }),
+      body: JSON.stringify(patch),
+    })
+  );
   if (res.status === 401) throw new UnauthorizedError();
-  if (!res.ok) throw new Error(`Failed to update bot (${res.status})`);
+  if (!res.ok) throw new Error(`Failed to update agent (${res.status})`);
   const data = (await res.json()) as { agent: AttnAgent };
   return data.agent;
 }
 
 export async function deleteAgent(config: ConnectionConfig, id: string): Promise<void> {
-  const res = await fetch(apiUrl(config, `/api/agents/${encodeURIComponent(id)}`), {
-    method: "DELETE",
-    headers: authHeaders(config),
-  });
+  const res = await fetch(
+    apiUrl(config, `/api/agents/${encodeURIComponent(id)}`),
+    requestInit(config, {
+      method: "DELETE",
+      headers: authHeaders(config),
+    })
+  );
   if (res.status === 401) throw new UnauthorizedError();
-  if (!res.ok) throw new Error(`Failed to delete bot (${res.status})`);
+  if (!res.ok) throw new Error(`Failed to remove agent (${res.status})`);
 }
 
 export async function fetchInvites(config: ConnectionConfig): Promise<AttnInvite[]> {
-  const res = await fetch(apiUrl(config, `/api/invites`), { headers: authHeaders(config) });
+  const res = await fetch(
+    apiUrl(config, `/api/invites`),
+    requestInit(config, { headers: authHeaders(config) })
+  );
   if (res.status === 401) throw new UnauthorizedError();
   if (!res.ok) throw new Error(`Failed to load invites (${res.status})`);
   const data = (await res.json()) as { invites: AttnInvite[] };
@@ -216,13 +291,16 @@ export async function fetchInvites(config: ConnectionConfig): Promise<AttnInvite
 
 export async function createInvite(
   config: ConnectionConfig,
-  input: { name: string; role: AgentRole; project?: string; ttlMinutes?: number }
+  input: { name?: string; role?: AgentRole; project?: string; ttlMinutes?: number } = {}
 ): Promise<CreatedInviteResponse> {
-  const res = await fetch(apiUrl(config, `/api/invites`), {
-    method: "POST",
-    headers: authHeaders(config, { "Content-Type": "application/json" }),
-    body: JSON.stringify(input),
-  });
+  const res = await fetch(
+    apiUrl(config, `/api/invites`),
+    requestInit(config, {
+      method: "POST",
+      headers: authHeaders(config, { "Content-Type": "application/json" }),
+      body: JSON.stringify(input),
+    })
+  );
   if (res.status === 401) throw new UnauthorizedError();
   if (!res.ok) {
     const errBody = (await res.json().catch(() => ({}))) as { error?: string };
@@ -232,10 +310,13 @@ export async function createInvite(
 }
 
 export async function deleteInvite(config: ConnectionConfig, id: string): Promise<void> {
-  const res = await fetch(apiUrl(config, `/api/invites/${encodeURIComponent(id)}`), {
-    method: "DELETE",
-    headers: authHeaders(config),
-  });
+  const res = await fetch(
+    apiUrl(config, `/api/invites/${encodeURIComponent(id)}`),
+    requestInit(config, {
+      method: "DELETE",
+      headers: authHeaders(config),
+    })
+  );
   if (res.status === 401) throw new UnauthorizedError();
   if (!res.ok) throw new Error(`Failed to cancel invite (${res.status})`);
 }
@@ -255,8 +336,6 @@ export function openExternalUrl(rawUrl: string): void {
     window.open(url, "_blank", "noopener,noreferrer");
     return;
   }
-  // Custom OS schemes (t3code://, claude://, cursor://, vscode://, etc.):
-  // avoid target="_blank" so the browser hands off to the native app without spawning a blank tab.
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.rel = "noopener noreferrer";

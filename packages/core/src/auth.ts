@@ -1,6 +1,8 @@
 import type { AttnAgent, AttnAuthConfig, QueueStore } from "./types.js";
 import { sha256Hex } from "./validation.js";
 
+export const OWNER_SESSION_COOKIE = "attn_session";
+
 /**
  * Constant-time string equality check that works in all Web-standard runtimes
  * (Cloudflare Workers, Vercel Edge/Node, browsers).
@@ -25,38 +27,54 @@ export function extractBearerToken(headerValue: string | undefined): string | nu
   return token.length > 0 ? token : null;
 }
 
-export function isOwnerAuthorized(auth: AttnAuthConfig, authHeader: string | undefined): boolean {
-  if (!auth.ownerToken) return true;
-  const bearer = extractBearerToken(authHeader);
-  if (!bearer) return false;
-  return safeEqual(bearer, auth.ownerToken);
-}
-
-export function isStaticWriteAuthorized(
-  auth: AttnAuthConfig,
-  opts: { authHeader?: string; writeKeyHeader?: string; pathWriteKey?: string }
-): boolean {
-  if (!auth.writeKey) return true;
-
-  const candidates = [
-    opts.pathWriteKey,
-    opts.writeKeyHeader,
-    extractBearerToken(opts.authHeader),
-  ].filter((c): c is string => typeof c === "string" && c.length > 0);
-
-  for (const candidate of candidates) {
-    if (safeEqual(candidate, auth.writeKey)) return true;
-    if (auth.ownerToken && safeEqual(candidate, auth.ownerToken)) return true;
+export function extractCookie(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  const prefix = `${name}=`;
+  for (const part of cookieHeader.split(";")) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(prefix)) {
+      const value = trimmed.slice(prefix.length).trim();
+      return value.length > 0 ? value : null;
+    }
   }
-  return false;
+  return null;
 }
 
-export function isStaticAgentReadAuthorized(auth: AttnAuthConfig, authHeader: string | undefined): boolean {
-  const bearer = extractBearerToken(authHeader);
-  if (!bearer) return false;
-  if (auth.ownerToken && safeEqual(bearer, auth.ownerToken)) return true;
-  if (auth.agentReadToken && safeEqual(bearer, auth.agentReadToken)) return true;
-  return false;
+export async function deriveOwnerSessionValue(ownerToken: string): Promise<string> {
+  return sha256Hex(`attn-owner-session-v1:${ownerToken}`);
+}
+
+export function isAuthConfigured(auth: AttnAuthConfig): boolean {
+  return Boolean(auth.ownerToken) || Boolean(auth.allowOpenLocal);
+}
+
+export type OwnerAuthResult =
+  | { ok: true; mode: "bearer" | "cookie" | "open-local" }
+  | { ok: false; reason: "misconfigured" | "unauthorized" };
+
+export async function checkOwnerAuth(
+  auth: AttnAuthConfig,
+  opts: { authHeader?: string; cookieHeader?: string }
+): Promise<OwnerAuthResult> {
+  if (!auth.ownerToken) {
+    if (auth.allowOpenLocal) return { ok: true, mode: "open-local" };
+    return { ok: false, reason: "misconfigured" };
+  }
+
+  const bearer = extractBearerToken(opts.authHeader);
+  if (bearer && safeEqual(bearer, auth.ownerToken)) {
+    return { ok: true, mode: "bearer" };
+  }
+
+  const cookieVal = extractCookie(opts.cookieHeader, OWNER_SESSION_COOKIE);
+  if (cookieVal) {
+    const expected = await deriveOwnerSessionValue(auth.ownerToken);
+    if (safeEqual(cookieVal, expected)) {
+      return { ok: true, mode: "cookie" };
+    }
+  }
+
+  return { ok: false, reason: "unauthorized" };
 }
 
 export async function resolveBotFromHeader(

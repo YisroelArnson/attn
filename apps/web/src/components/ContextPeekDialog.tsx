@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { AlarmClockOff, Archive, ArchiveRestore, Clock, Pin, PinOff, X } from "lucide-react";
 import {
   Dialog,
   DialogBackdrop,
@@ -6,128 +8,167 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@ui-sdk/react/dialog";
-import { type AttnItem, formatRelativeTime, resolveOpenUrl } from "../api.js";
-import { SNOOZE_PRESETS } from "./QueueItemRow.js";
+import { type AttnItem, formatRelativeTime } from "../api.js";
+import { usePresence } from "../hooks.js";
+import { Markdown } from "./Markdown.js";
+import { SNOOZE_PRESETS, snoozeMinutes } from "./QueueItemRow.js";
+import { SegmentedControl } from "./SegmentedControl.js";
 
 interface ContextPeekDialogProps {
   item: AttnItem | null;
+  agentName: (item: AttnItem) => string | null;
   onClose: () => void;
   onOpenLink: (item: AttnItem) => void;
   onToggleDone: (item: AttnItem) => void;
+  onTogglePin: (item: AttnItem) => void;
   onSnooze: (item: AttnItem, minutes: number | null) => void;
-  onDelete: (item: AttnItem) => void;
 }
 
 export function ContextPeekDialog({
   item,
+  agentName,
   onClose,
   onOpenLink,
   onToggleDone,
+  onTogglePin,
   onSnooze,
-  onDelete,
 }: ContextPeekDialogProps) {
+  const { rendered, closing } = usePresence(item);
+  const [snoozePicking, setSnoozePicking] = useState(false);
+  const [pickingFor, setPickingFor] = useState<string | null>(null);
+
+  if (rendered && pickingFor !== rendered.id) {
+    setPickingFor(rendered.id);
+    setSnoozePicking(false);
+  }
+
+  const open = rendered !== null;
+  const isOpenItem = rendered?.status === "open";
+  const pinned = rendered?.pinnedAt != null;
+  const snoozed = Boolean(rendered?.snoozedUntil && rendered.snoozedUntil > Date.now());
+
+  const agent = rendered ? agentName(rendered) : null;
+  const metaParts = rendered
+    ? [rendered.source, rendered.project]
+        .filter((part, index, all): part is string => Boolean(part) && part !== agent && all.indexOf(part) === index)
+        .concat(formatRelativeTime(rendered.createdAt))
+    : [];
+
   return (
     <Dialog
-      open={Boolean(item)}
-      onOpenChange={(open) => {
-        if (!open) onClose();
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
       }}
     >
-      <DialogBackdrop className="dialog-backdrop" />
-      <DialogContent className="dialog-content dialog-peek">
-        {item ? (
+      <DialogBackdrop className="scrim" data-closing={closing || rendered === null} />
+      <DialogContent className="sheet sheet-peek" data-closing={closing || rendered === null}>
+        {rendered ? (
           <>
-            <div className="dialog-header">
-              <div>
-                <DialogTitle className="dialog-title">{item.text}</DialogTitle>
-                <DialogDescription className="dialog-desc">
-                  {[
-                    item.source,
-                    item.project,
-                    item.kind === "question" ? "Question" : "Update",
-                    formatRelativeTime(item.createdAt),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
+            <div className="sheet-header">
+              <div className="peek-heading">
+                <DialogDescription className="peek-meta">
+                  {agent ? <span className="peek-agent">{agent}</span> : null}
+                  {metaParts.map((part, index) => (
+                    <span key={index}>
+                      {agent || index > 0 ? " · " : null}
+                      {part}
+                    </span>
+                  ))}
                 </DialogDescription>
+                <DialogTitle className="sheet-title">{rendered.text}</DialogTitle>
               </div>
-              <DialogClose className="btn btn-sm btn-ghost" aria-label="Close">
-                Esc
+              <DialogClose className="icon-btn" aria-label="Close">
+                <X size={18} />
               </DialogClose>
             </div>
 
-            <div className="peek-scroll">
-              {item.context ?? "No extra context provided by the agent."}
-            </div>
-
-            {item.url ? <p className="peek-url">{resolveOpenUrl(item.url)}</p> : null}
+            {rendered.context ? (
+              <div className="peek-scroll">
+                <Markdown source={rendered.context} />
+              </div>
+            ) : null}
 
             <div className="peek-footer">
-              {item.status === "open" ? (
-                <div className="peek-snooze-bar">
-                  <span className="peek-snooze-label">Snooze</span>
-                  {SNOOZE_PRESETS.map((p) => (
+              {rendered.url ? (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    onOpenLink(rendered);
+                    onClose();
+                  }}
+                >
+                  Open session
+                </button>
+              ) : null}
+
+              <div className="peek-tools">
+                {snoozePicking ? (
+                  <SegmentedControl
+                    ariaLabel="Snooze for"
+                    options={SNOOZE_PRESETS}
+                    onChange={(value) => {
+                      onSnooze(rendered, snoozeMinutes(value));
+                      onClose();
+                    }}
+                  />
+                ) : (
+                  <>
+                    {isOpenItem ? (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title={pinned ? "Unpin" : "Pin"}
+                        aria-label={pinned ? "Unpin" : "Pin"}
+                        onClick={() => {
+                          onTogglePin(rendered);
+                          onClose();
+                        }}
+                      >
+                        {pinned ? <PinOff size={18} /> : <Pin size={18} />}
+                      </button>
+                    ) : null}
+                    {isOpenItem && !pinned ? (
+                      snoozed ? (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title="Unsnooze"
+                          aria-label="Unsnooze"
+                          onClick={() => {
+                            onSnooze(rendered, null);
+                            onClose();
+                          }}
+                        >
+                          <AlarmClockOff size={18} />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title="Snooze"
+                          aria-label="Snooze"
+                          onClick={() => setSnoozePicking(true)}
+                        >
+                          <Clock size={18} />
+                        </button>
+                      )
+                    ) : null}
                     <button
-                      key={p.label}
                       type="button"
-                      className="btn btn-sm"
+                      className="icon-btn"
+                      title={isOpenItem ? "Archive" : "Restore"}
+                      aria-label={isOpenItem ? "Archive" : "Restore"}
                       onClick={() => {
-                        onSnooze(item, p.minutes);
+                        onToggleDone(rendered);
                         onClose();
                       }}
                     >
-                      {p.label}
+                      {isOpenItem ? <Archive size={18} /> : <ArchiveRestore size={18} />}
                     </button>
-                  ))}
-                </div>
-              ) : (
-                <div />
-              )}
-
-              <div className="dialog-actions">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost btn-danger"
-                  onClick={() => {
-                    onDelete(item);
-                    onClose();
-                  }}
-                >
-                  Delete
-                </button>
-                {item.context ? (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(item.context ?? "").catch(() => {});
-                    }}
-                  >
-                    Copy
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    onToggleDone(item);
-                    onClose();
-                  }}
-                >
-                  {item.status === "open" ? "Archive" : "Restore"}
-                </button>
-                {item.url ? (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    onClick={() => {
-                      onOpenLink(item);
-                      onClose();
-                    }}
-                  >
-                    Open Session
-                  </button>
-                ) : null}
+                  </>
+                )}
               </div>
             </div>
           </>

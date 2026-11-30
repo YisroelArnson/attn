@@ -9,13 +9,11 @@ Use `attn` to drop short, scannable updates or questions into the user's persona
 
 ## Configuration
 
-The user provides a write-only ingest endpoint via either:
-- Environment variable `ATTN_URL` (e.g. `https://attn.example.com/api/in/<writeKey>`)
-- File `~/.config/attn/url` (read automatically by `scripts/attn-send.sh`)
+Each connected agent uses its own revocable bearer token (`attn_bot_...`), configured via either:
+- Files `~/.config/attn/url` (e.g. `https://attn.example.com/api/items`) and `~/.config/attn/token` (`chmod 600`) — read automatically by `scripts/attn-send.sh`
+- Or environment variables `ATTN_URL` and `ATTN_TOKEN`
 
-Optional: `ATTN_AGENT_READ_TOKEN` — only needed if you want to query back items previously sent for this project/session.
-
-If neither `ATTN_URL` nor `~/.config/attn/url` exists, ask the user once for their write-only `ATTN_URL`.
+If neither `ATTN_URL`/`ATTN_TOKEN` nor `~/.config/attn/{url,token}` exists, ask the user to click **Copy setup prompt** in **Agents** in their attn app and paste the prompt to you.
 
 ## When to send an item
 
@@ -36,7 +34,6 @@ Do **not** spam minor intermediate tool steps. One crisp item per meaningful che
 - **`source`**: Short name of your surface/harness (e.g. `"t3-code"`, `"claude-code"`, `"codex"`, `"gemini"`, `"grok"`).
 - **`project`**: Short repo or project name (e.g. `"billing-api"`).
 - **`url`**: Direct link back to where you are working so tapping the item jumps straight there. Follow the surface link rules below so links work consistently on both macOS and iPhone.
-- **`agentId`** *(optional)*: Your session/thread ID (useful for scoped read-back).
 
 ## Canonical `url` Formats by Surface
 
@@ -69,16 +66,19 @@ Do **not** spam minor intermediate tool steps. One crisp item per meaningful che
 
 ```bash
 ATTN_URL="${ATTN_URL:-$(tr -d '[:space:]' < ~/.config/attn/url)}"
+ATTN_TOKEN="${ATTN_TOKEN:-$(tr -d '[:space:]' < ~/.config/attn/token)}"
 curl -sS -X POST "${ATTN_URL}" \
+  -H "Authorization: Bearer ${ATTN_TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{"text":"Should I run prod migration now?","context":"Staging passed in 1.4s with zero locks.","kind":"question","source":"codex","project":"billing-api","url":"https://github.com/org/repo/pull/142"}'
 ```
 
-## Optional: Scoped read-back (requires `ATTN_AGENT_READ_TOKEN`)
+## Reading back your own items
 
-Only use if you need to inspect items previously posted for this specific project or session:
+With **Standard** access (the default), your token can read back items it posted (for example to check if the user archived or replied to an item):
 
 ```bash
-curl -sS "${ATTN_BASE_URL}/api/agent/items?project=billing-api" \
-  -H "Authorization: Bearer ${ATTN_AGENT_READ_TOKEN}"
+ATTN_BASE_URL="${ATTN_URL%/api/items}"
+curl -sS "${ATTN_BASE_URL}/api/agent/items?status=open" \
+  -H "Authorization: Bearer ${ATTN_TOKEN}"
 ```

@@ -1,198 +1,383 @@
-import { useRef, useState } from "react";
+import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
+import { AlarmClockOff, Archive, ArchiveRestore, Clock, Pin, PinOff } from "lucide-react";
 import type { AttnItem } from "../api.js";
+import { SegmentedControl } from "./SegmentedControl.js";
 
 export const SNOOZE_PRESETS = [
-  { label: "10m", minutes: 10 },
-  { label: "1h", minutes: 60 },
-  { label: "24h", minutes: 60 * 24 },
+  { value: "10", label: "10m", minutes: 10 },
+  { value: "60", label: "1h", minutes: 60 },
+  { value: "1440", label: "24h", minutes: 60 * 24 },
 ] as const;
+
+export type SnoozePresetValue = (typeof SNOOZE_PRESETS)[number]["value"];
+
+export function snoozeMinutes(value: SnoozePresetValue): number {
+  return SNOOZE_PRESETS.find((p) => p.value === value)?.minutes ?? 60;
+}
+
+/** Which section a row is rendered in; decides its actions. */
+export type RowVariant = "active" | "pinned" | "snoozed" | "archived";
+export type LeaveDirection = "left" | "right";
 
 interface QueueItemRowProps {
   item: AttnItem;
-  dateLabel: string | null;
-  snoozeLabel?: string | null;
+  variant: RowVariant;
+  timeLabel: string;
   active: boolean;
+  leaving: LeaveDirection | null;
+  isNew: boolean;
+  swipeOpen: boolean;
+  onSwipeOpenChange: (open: boolean) => void;
   onFocusRow: () => void;
   onOpen: (item: AttnItem) => void;
   onPeek: (item: AttnItem) => void;
-  onToggleDone: (item: AttnItem) => void;
-  onSnooze: (item: AttnItem, minutes: number | null) => void;
+  /** Archive (or restore, in the archived view). */
+  onArchive: (item: AttnItem, direction: LeaveDirection) => void;
+  onTogglePin: (item: AttnItem) => void;
+  onSnooze: (item: AttnItem, minutes: number | null, direction?: LeaveDirection) => void;
 }
 
-const LONG_PRESS_MS = 350;
+const LONG_PRESS_MS = 400;
+const MOVE_SLOP_PX = 8;
+const SWIPE_BUTTON_GAP_PX = 8;
 
-function firstContextLine(context: string | null): string | null {
+function contextLine(context: string | null): string | null {
   if (!context) return null;
   const cleaned = context
     .split(/\r?\n/)
-    .map((line) => line.replace(/^[•\-*]\s*/, "").trim())
-    .filter(Boolean)
+    .map((line) =>
+      line
+        .replace(/^\s*(?:[-*•]|\d+[.)]|#{1,6})\s+/, "")
+        .replace(/\*\*|`/g, "")
+        .trim()
+    )
+    .filter((line) => line && !line.startsWith("```"))
     .join(" · ");
   return cleaned || null;
 }
 
+interface Gesture {
+  pointerId: number;
+  pointerType: string;
+  x0: number;
+  y0: number;
+  base: number;
+  mode: "pending" | "swipe" | "other";
+  dx: number;
+}
+
 export function QueueItemRow({
   item,
-  dateLabel,
-  snoozeLabel,
+  variant,
+  timeLabel,
   active,
+  leaving,
+  isNew,
+  swipeOpen,
+  onSwipeOpenChange,
   onFocusRow,
   onOpen,
   onPeek,
-  onToggleDone,
+  onArchive,
+  onTogglePin,
   onSnooze,
 }: QueueItemRowProps) {
-  const timerRef = useRef<number | null>(null);
-  const longPressedRef = useRef(false);
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const underlayRef = useRef<HTMLDivElement | null>(null);
+  const gestureRef = useRef<Gesture | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const suppressClickRef = useRef(false);
+
   const [pressing, setPressing] = useState(false);
-  const [snoozeOpen, setSnoozeOpen] = useState(false);
+  const [dragDx, setDragDx] = useState<number | null>(null);
+  const [hoverSnooze, setHoverSnooze] = useState(false);
+  const [swipeSnooze, setSwipeSnooze] = useState(false);
+  const [revealWidth, setRevealWidth] = useState(108);
 
-  const snippet = firstContextLine(item.context);
-  const sender = item.source || item.project || "agent";
-  const isUnread = !item.seenAt && item.status === "open" && !snoozeLabel;
+  const context = contextLine(item.context);
+  const pinned = variant === "pinned";
+  const archived = variant === "archived";
+  const snoozed = variant === "snoozed";
+  const canSwipeLeft = !archived;
+  const showUnderlay = dragDx !== null || swipeOpen;
 
-  function cancelPress() {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    setPressing(false);
+  useLayoutEffect(() => {
+    if (!showUnderlay || !underlayRef.current) return;
+    setRevealWidth(underlayRef.current.offsetWidth + SWIPE_BUTTON_GAP_PX);
+  }, [showUnderlay, swipeSnooze]);
+
+  if (!swipeOpen && swipeSnooze && dragDx === null) {
+    setSwipeSnooze(false);
   }
 
-  function handlePointerDown(e: React.PointerEvent) {
-    if ((e.target as HTMLElement).closest("button")) return;
-    if (e.button !== 0 && e.pointerType === "mouse") return;
-    longPressedRef.current = false;
+  const offset = dragDx ?? (swipeOpen ? -revealWidth : 0);
+
+  function clearLongPress() {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  }
+
+  function handlePointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if ((e.target as HTMLElement).closest("button, a")) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    gestureRef.current = {
+      pointerId: e.pointerId,
+      pointerType: e.pointerType,
+      x0: e.clientX,
+      y0: e.clientY,
+      base: swipeOpen ? -revealWidth : 0,
+      mode: "pending",
+      dx: 0,
+    };
     setPressing(true);
-    timerRef.current = window.setTimeout(() => {
-      longPressedRef.current = true;
+    clearLongPress();
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      gestureRef.current = null;
+      suppressClickRef.current = true;
       setPressing(false);
       onPeek(item);
     }, LONG_PRESS_MS);
   }
 
+  function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const g = gestureRef.current;
+    if (!g || g.pointerId !== e.pointerId) return;
+    const mx = e.clientX - g.x0;
+    const my = e.clientY - g.y0;
+
+    if (g.mode === "pending") {
+      if (Math.hypot(mx, my) < MOVE_SLOP_PX) return;
+      clearLongPress();
+      setPressing(false);
+      if (g.pointerType === "touch" && Math.abs(mx) > Math.abs(my)) {
+        g.mode = "swipe";
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } else {
+        g.mode = "other";
+        return;
+      }
+    }
+    if (g.mode !== "swipe") return;
+
+    let next = g.base + mx;
+    if (!canSwipeLeft) next = Math.max(0, next);
+    if (next < -revealWidth) next = -revealWidth + (next + revealWidth) * 0.3;
+    g.dx = next;
+    setDragDx(next);
+  }
+
+  function endGesture(cancelled: boolean) {
+    clearLongPress();
+    setPressing(false);
+    const g = gestureRef.current;
+    gestureRef.current = null;
+    if (!g || g.mode !== "swipe") return;
+
+    suppressClickRef.current = true;
+    const width = rowRef.current?.offsetWidth ?? 320;
+    const commitAt = Math.min(140, width * 0.35);
+    setDragDx(null);
+    if (!cancelled && g.dx > commitAt) {
+      onSwipeOpenChange(false);
+      onArchive(item, "right");
+      return;
+    }
+    onSwipeOpenChange(!cancelled && canSwipeLeft && g.dx < -revealWidth / 2);
+  }
+
   function handleClick(e: React.MouseEvent) {
-    if ((e.target as HTMLElement).closest("button")) return;
-    if (longPressedRef.current) {
-      longPressedRef.current = false;
+    if ((e.target as HTMLElement).closest("button, a")) return;
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    if (swipeOpen) {
+      onSwipeOpenChange(false);
       return;
     }
     onFocusRow();
-    if (item.url) {
-      onOpen(item);
-    } else {
-      onPeek(item);
-    }
+    if (item.url) onOpen(item);
+    else onPeek(item);
   }
 
-  function handleContextMenu(e: React.MouseEvent) {
-    e.preventDefault();
-    onPeek(item);
-  }
+  const swipeThresholdPassed = dragDx !== null && dragDx > Math.min(140, (rowRef.current?.offsetWidth ?? 320) * 0.35);
 
   return (
     <li
-      className="queue-row"
-      data-active={active}
-      data-pressing={pressing}
-      data-snooze-open={snoozeOpen}
-      tabIndex={active ? 0 : -1}
-      role="option"
-      aria-selected={active}
-      onFocus={onFocusRow}
-      onMouseLeave={() => setSnoozeOpen(false)}
-      onPointerDown={handlePointerDown}
-      onPointerUp={cancelPress}
-      onPointerLeave={cancelPress}
-      onPointerCancel={cancelPress}
-      onClick={handleClick}
-      onContextMenu={handleContextMenu}
+      className="row-wrap"
+      data-collapsed={leaving !== null}
+      data-new={isNew}
     >
-      <div className="row-gutter" aria-hidden="true">
-        {dateLabel ? <span className="row-gutter-date">{dateLabel}</span> : null}
-        {isUnread ? <span className="unread-dot" data-kind={item.kind} /> : null}
-      </div>
-
-      <div className="row-sender" data-seen={!isUnread}>
-        {sender}
-      </div>
-
-      <div className="row-content">
-        <span className="row-headline" data-no-snippet={!snippet}>
-          {item.text}
-        </span>
-        {snippet ? <span className="row-snippet">{snippet}</span> : null}
-        {snoozeLabel ? <span className="snooze-tag">{snoozeLabel}</span> : null}
-      </div>
-
-      <div className="row-hover-actions">
-        {snoozeLabel ? (
-          <button
-            type="button"
-            className="hover-action-btn"
-            onClick={(e) => {
-              e.stopPropagation();
-              onSnooze(item, null);
-            }}
-          >
-            Wake
-          </button>
-        ) : item.status === "open" ? (
-          snoozeOpen ? (
-            <div className="snooze-inline-group" onClick={(e) => e.stopPropagation()}>
-              {SNOOZE_PRESETS.map((p) => (
-                <button
-                  key={p.label}
-                  type="button"
-                  className="snooze-chip"
-                  onClick={() => {
-                    setSnoozeOpen(false);
-                    onSnooze(item, p.minutes);
-                  }}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="hover-action-btn"
-              title="Snooze"
-              onClick={(e) => {
-                e.stopPropagation();
-                setSnoozeOpen(true);
-              }}
-            >
-              Snooze
-            </button>
-          )
-        ) : null}
-
-        <button
-          type="button"
-          className="hover-action-btn"
-          title="Peek context (Space)"
-          onClick={(e) => {
-            e.stopPropagation();
+      <div className="row-wrap-inner">
+        <div
+          ref={rowRef}
+          className="row"
+          data-row-id={item.id}
+          data-variant={variant}
+          data-active={active}
+          data-pressing={pressing}
+          data-leaving={leaving ?? undefined}
+          data-dragging={dragDx !== null}
+          data-hover-snooze={hoverSnooze}
+          tabIndex={active ? 0 : -1}
+          aria-label={item.text}
+          onFocus={onFocusRow}
+          onMouseLeave={() => setHoverSnooze(false)}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={() => endGesture(false)}
+          onPointerCancel={() => endGesture(true)}
+          onPointerLeave={(e) => {
+            if (e.pointerType === "mouse") endGesture(true);
+          }}
+          onClick={handleClick}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            clearLongPress();
+            setPressing(false);
             onPeek(item);
           }}
         >
-          Peek
-        </button>
+          {showUnderlay ? (
+            <>
+              <div className="swipe-archive-hint" data-armed={swipeThresholdPassed} aria-hidden="true">
+                {archived ? <ArchiveRestore size={18} /> : <Archive size={18} />}
+              </div>
+              {canSwipeLeft ? (
+                <div className="swipe-actions" ref={underlayRef}>
+                  {swipeSnooze ? (
+                    <SegmentedControl
+                      ariaLabel="Snooze for"
+                      options={SNOOZE_PRESETS}
+                      onChange={(value) => {
+                        onSwipeOpenChange(false);
+                        onSnooze(item, snoozeMinutes(value), "left");
+                      }}
+                    />
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="swipe-btn swipe-btn-pin"
+                        aria-label={pinned ? "Unpin" : "Pin"}
+                        onClick={() => {
+                          onSwipeOpenChange(false);
+                          onTogglePin(item);
+                        }}
+                      >
+                        {pinned ? <PinOff size={18} /> : <Pin size={18} />}
+                      </button>
+                      {pinned ? null : snoozed ? (
+                        <button
+                          type="button"
+                          className="swipe-btn swipe-btn-snooze"
+                          aria-label="Unsnooze"
+                          onClick={() => {
+                            onSwipeOpenChange(false);
+                            onSnooze(item, null);
+                          }}
+                        >
+                          <AlarmClockOff size={18} />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="swipe-btn swipe-btn-snooze"
+                          aria-label="Snooze"
+                          onClick={() => setSwipeSnooze(true)}
+                        >
+                          <Clock size={18} />
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              ) : null}
+            </>
+          ) : null}
 
-        <button
-          type="button"
-          className="hover-action-btn"
-          title={item.status === "open" ? "Archive (E)" : "Restore (E)"}
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleDone(item);
-          }}
-        >
-          <span>{item.status === "open" ? "Archive" : "Restore"}</span>
-          <span className="shortcut-hint">E</span>
-        </button>
+          <div className="row-body" style={{ "--dx": `${offset}px` } as CSSProperties}>
+            <div className="row-main">
+              <span className="row-headline">{item.text}</span>
+              <span className="row-trail">
+                <time className="row-time" dateTime={new Date(item.createdAt).toISOString()}>
+                  {timeLabel}
+                </time>
+              </span>
+            </div>
+            <div className="row-context-wrap" data-empty={!context}>
+              <div className="row-context">{context}</div>
+            </div>
+
+            <div className="row-actions">
+              {hoverSnooze ? (
+                <SegmentedControl
+                  ariaLabel="Snooze for"
+                  options={SNOOZE_PRESETS}
+                  onChange={(value) => {
+                    setHoverSnooze(false);
+                    onSnooze(item, snoozeMinutes(value), "left");
+                  }}
+                />
+              ) : archived ? (
+                <button
+                  type="button"
+                  className="icon-btn icon-btn-sm"
+                  title="Restore (E)"
+                  aria-label="Restore"
+                  onClick={() => onArchive(item, "right")}
+                >
+                  <ArchiveRestore size={16} />
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-sm"
+                    title={pinned ? "Unpin" : "Pin"}
+                    aria-label={pinned ? "Unpin" : "Pin"}
+                    onClick={() => onTogglePin(item)}
+                  >
+                    {pinned ? <PinOff size={16} /> : <Pin size={16} />}
+                  </button>
+                  {pinned ? null : snoozed ? (
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn-sm"
+                      title="Unsnooze"
+                      aria-label="Unsnooze"
+                      onClick={() => onSnooze(item, null)}
+                    >
+                      <AlarmClockOff size={16} />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn-sm"
+                      title="Snooze"
+                      aria-label="Snooze"
+                      onClick={() => setHoverSnooze(true)}
+                    >
+                      <Clock size={16} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-sm"
+                    title="Archive (E)"
+                    aria-label="Archive"
+                    onClick={() => onArchive(item, "right")}
+                  >
+                    <Archive size={16} />
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
       </div>
     </li>
   );

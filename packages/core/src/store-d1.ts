@@ -35,8 +35,8 @@ export class D1QueueStore implements QueueStore {
     await this.db
       .prepare(
         `INSERT INTO attn_items (
-          id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, snoozed_until, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, snoozed_until, pinned_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         item.id,
@@ -51,6 +51,7 @@ export class D1QueueStore implements QueueStore {
         item.reply,
         item.seenAt,
         item.snoozedUntil,
+        item.pinnedAt,
         item.createdAt,
         item.updatedAt
       )
@@ -61,7 +62,7 @@ export class D1QueueStore implements QueueStore {
   async get(id: string): Promise<AttnItem | null> {
     const row = await this.db
       .prepare(
-        `SELECT id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, snoozed_until, created_at, updated_at
+        `SELECT id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, snoozed_until, pinned_at, created_at, updated_at
          FROM attn_items WHERE id = ?`
       )
       .bind(id)
@@ -90,6 +91,10 @@ export class D1QueueStore implements QueueStore {
     if (patch.snoozedUntil !== undefined) {
       sets.push("snoozed_until = ?");
       params.push(patch.snoozedUntil);
+    }
+    if (patch.pinnedAt !== undefined) {
+      sets.push("pinned_at = ?");
+      params.push(patch.pinnedAt);
     }
     if (patch.reply !== undefined) {
       sets.push("reply = ?");
@@ -244,6 +249,17 @@ export class D1QueueStore implements QueueStore {
     return invite;
   }
 
+  async getInviteByCodeHash(codeHash: string): Promise<AttnInvite | null> {
+    const row = await this.db
+      .prepare(
+        `SELECT id, code_hash, name, role, project, expires_at, claimed_at, agent_id, created_at
+         FROM attn_invites WHERE code_hash = ?`
+      )
+      .bind(codeHash)
+      .first<InviteRow>();
+    return row ? rowToInvite(row) : null;
+  }
+
   async listActiveInvites(nowMs: number): Promise<AttnInvite[]> {
     const res = await this.db
       .prepare(
@@ -280,14 +296,15 @@ export class D1QueueStore implements QueueStore {
     if (!row) return null;
 
     const invite = rowToInvite(row);
+    const resolvedName = agentTemplate.name.trim() || invite.name.trim() || "agent";
     const agent: AttnAgent = {
       ...agentTemplate,
-      name: invite.name,
+      name: resolvedName,
       role: invite.role,
       project: invite.project,
     };
     await this.createAgent(agent);
-    return { invite, agent };
+    return { invite: { ...invite, name: resolvedName }, agent };
   }
 
   async deleteInvite(id: string): Promise<boolean> {

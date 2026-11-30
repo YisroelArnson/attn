@@ -1,204 +1,302 @@
 import SwiftUI
 import UIKit
 
+/// Long-press peek: `container` surface, radius `lg`, no shadow, over the scrim (drawn by QueueView).
 struct ContextPeekView: View {
     let item: AttnItem
-    var notice: String? = nil
-    var onOpenSession: (() -> Void)? = nil
-    var onSnooze: ((Int?) -> Void)? = nil
-    var onToggleDone: (() -> Void)? = nil
-    var onDelete: (() -> Void)? = nil
+    let agentName: String?
+    let notice: String?
+    let maxHeight: CGFloat
+    let haptics: Haptics
+    let onClose: () -> Void
+    let onOpenSession: () -> Void
+    let onTogglePin: () -> Void
+    let onSnooze: (Int?) -> Void
+    let onToggleArchive: () -> Void
 
-    @State private var copiedContext = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static let unreadPeriwinkle = Color(red: 0.482, green: 0.514, blue: 0.922)
-    private static let questionAmber = Color(red: 0.91, green: 0.569, blue: 0.227)
+    @State private var dragOffset: CGFloat = 0
+    @State private var showSnoozePicker = false
+    @State private var pickedSnooze: SnoozeOption?
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    if let notice {
-                        HStack(spacing: 10) {
-                            Image(systemName: "laptopcomputer")
-                                .foregroundStyle(.secondary)
-                            Text(notice)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            if let link = item.resolvedURLString {
-                                Button("Copy") {
-                                    UIPasteboard.general.string = link
-                                }
-                                .font(.footnote.weight(.semibold))
-                            }
-                        }
-                        .padding(12)
-                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-                    }
+            header
+                .contentShape(Rectangle())
+                .gesture(dismissDrag)
 
-                    // Metadata line
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(item.kind == .question ? Self.questionAmber : Self.unreadPeriwinkle)
-                            .frame(width: 7, height: 7)
-
-                        Text(item.displaySender)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-
-                        if let project = item.project, !project.isEmpty, project != item.displaySender {
-                            Text("· \(project)")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Spacer()
-
-                        Text(item.relativeTime)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.tertiary)
-                    }
-
-                    // Full headline
-                    Text(item.text)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-
-                    // Scrollable full context block
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("CONTEXT")
-                            .font(.system(size: 11, weight: .medium))
-                            .tracking(1.0)
-                            .foregroundStyle(.tertiary)
-
-                        if let context = item.context, !context.isEmpty {
-                            Text(context)
-                                .font(.body)
-                                .foregroundStyle(.primary)
-                                .lineSpacing(5)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .textSelection(.enabled)
-                        } else {
-                            Text("No additional context provided by the agent.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
-
-                    if let displayURL = item.resolvedURLString, !displayURL.isEmpty {
-                        HStack(spacing: 8) {
-                            Image(systemName: "link")
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
-                            Text(displayURL)
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                                .textSelection(.enabled)
-                        }
-                        .padding(.horizontal, 2)
-                    }
+            ViewThatFits(in: .vertical) {
+                bodyContent
+                ScrollView {
+                    bodyContent
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 12)
-                .padding(.bottom, 24)
+                .scrollIndicators(.hidden)
             }
 
-            Divider()
-
-            // Sticky clean action footer
-            VStack(spacing: 12) {
-                if item.status == .open, let onSnooze {
-                    HStack(spacing: 8) {
-                        Text("Snooze")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-
-                        Spacer()
-
-                        if item.isCurrentlySnoozed {
-                            Button("Wake") { onSnooze(nil) }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                        } else {
-                            Button("10m") { onSnooze(10) }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                            Button("1h") { onSnooze(60) }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                            Button("24h") { onSnooze(60 * 24) }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                        }
-                    }
-                }
-
-                HStack(spacing: 10) {
-                    if let context = item.context, !context.isEmpty {
-                        Button {
-                            UIPasteboard.general.string = context
-                            copiedContext = true
-                            Task {
-                                try? await Task.sleep(for: .seconds(1.5))
-                                copiedContext = false
-                            }
-                        } label: {
-                            Label(copiedContext ? "Copied" : "Copy", systemImage: copiedContext ? "checkmark" : "doc.on.doc")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.regular)
-                    }
-
-                    if let onToggleDone {
-                        Button {
-                            onToggleDone()
-                        } label: {
-                            Label(
-                                item.status == .open ? "Archive" : "Restore",
-                                systemImage: item.status == .open ? "archivebox" : "arrow.uturn.backward"
-                            )
-                            .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.regular)
-                    }
-
-                    if item.parsedURL != nil, let onOpenSession {
-                        Button {
-                            onOpenSession()
-                        } label: {
-                            Label("Open", systemImage: "arrow.up.right")
-                                .fontWeight(.semibold)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.primary)
-                        .controlSize(.regular)
-                    }
-                }
-
-                if let onDelete {
-                    Button(role: .destructive) {
-                        onDelete()
-                    } label: {
-                        Text("Delete permanently")
-                            .font(.caption)
-                    }
-                    .padding(.top, 2)
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
-            .background(Color(.systemBackground))
+            footer
         }
-        .background(Color(.systemBackground))
+        .frame(maxWidth: 600)
+        .background(DS.Color.container, in: DS.Radius.shape(DS.Radius.lg))
+        .offset(y: dragOffset)
+        // Sized to content, capped at 70% of the viewport; scrolls inside beyond that.
+        .frame(maxHeight: maxHeight, alignment: .bottom)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape, onClose)
+    }
+
+    // MARK: Header: agent · source · project · time, then the headline
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: DS.Space.sm) {
+            Capsule()
+                .fill(DS.Color.borderStrong)
+                .frame(width: 36, height: 4)
+                .frame(maxWidth: .infinity)
+                .padding(.top, DS.Space.sm)
+                .accessibilityHidden(true)
+
+            HStack(alignment: .firstTextBaseline, spacing: DS.Space.xs) {
+                Text(agentLabel)
+                    .font(DS.Font.bodyStrong)
+                    .foregroundStyle(DS.Color.fg1)
+                    .lineLimit(1)
+
+                if !metaSuffix.isEmpty {
+                    Text(metaSuffix)
+                        .font(DS.Font.caption)
+                        .foregroundStyle(DS.Color.fg3)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: DS.Space.sm)
+
+                Text(item.isCurrentlySnoozed ? (item.snoozeRemainingLabel ?? item.relativeTime) : item.relativeTime)
+                    .font(DS.Font.time)
+                    .foregroundStyle(DS.Color.fg3)
+            }
+            .padding(.top, DS.Space.xs)
+
+            Text(item.text)
+                .font(DS.Font.heading)
+                .foregroundStyle(DS.Color.fg1)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        .padding(.horizontal, DS.Space.xl)
+        .padding(.bottom, DS.Space.md)
+    }
+
+    private var agentLabel: String {
+        if let agentName, !agentName.isEmpty { return agentName }
+        if let source = item.source, !source.isEmpty { return source }
+        return "agent"
+    }
+
+    private var metaSuffix: String {
+        var parts: [String] = []
+        if let source = item.source, !source.isEmpty, source != agentLabel { parts.append(source) }
+        if let project = item.project, !project.isEmpty, project != agentLabel { parts.append(project) }
+        return parts.map { "· \($0)" }.joined(separator: " ")
+    }
+
+    // MARK: Body: agent markdown in body / fg2
+
+    private var bodyContent: some View {
+        VStack(alignment: .leading, spacing: DS.Space.md) {
+            if let notice {
+                HStack(spacing: DS.Space.sm) {
+                    Text(notice)
+                        .font(DS.Font.caption)
+                        .foregroundStyle(DS.Color.fg2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: DS.Space.sm)
+                    if let link = item.resolvedURLString {
+                        Button("Copy link") { UIPasteboard.general.string = link }
+                            .buttonStyle(DSButtonStyle(variant: .ghost))
+                    }
+                }
+                .padding(.leading, DS.Space.md)
+                .padding(.vertical, DS.Space.xs)
+                .background(DS.Color.control, in: DS.Radius.shape(DS.Radius.sm))
+            }
+
+            if let context = item.context, !context.isEmpty {
+                MarkdownBlocksView(source: context)
+            }
+
+            if let link = item.resolvedURLString {
+                Text(link)
+                    .font(DS.Font.mono)
+                    .foregroundStyle(DS.Color.fg3)
+                    .lineLimit(2)
+                    .textSelection(.enabled)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, DS.Space.xl)
+        .padding(.bottom, DS.Space.lg)
+    }
+
+    // MARK: Footer: primary "Open session" + ghost icon buttons
+
+    @ViewBuilder
+    private var footer: some View {
+        Group {
+            if showSnoozePicker {
+                HStack(spacing: DS.Space.sm) {
+                    DSSegmentedControl(
+                        options: SnoozeOption.options(forSnoozed: item.isCurrentlySnoozed).map { ($0, $0.label) },
+                        selection: pickedSnooze,
+                        onSelect: pickSnooze
+                    )
+                    DSIconButton(systemImage: "xmark", label: "Cancel snooze") {
+                        withAnimation(DS.Motion.spring(reduceMotion)) { showSnoozePicker = false }
+                    }
+                }
+            } else {
+                HStack(spacing: DS.Space.xs) {
+                    if item.parsedURL != nil {
+                        Button("Open session", action: onOpenSession)
+                            .buttonStyle(DSButtonStyle(variant: .primary, fullWidth: true))
+                    } else {
+                        Spacer(minLength: 0)
+                    }
+
+                    if item.status == .open {
+                        DSIconButton(
+                            systemImage: "pin",
+                            label: item.isPinned ? "Unpin" : "Pin",
+                            isActive: item.isPinned,
+                            action: onTogglePin
+                        )
+                        if !item.isPinned {
+                            DSIconButton(systemImage: "clock", label: "Snooze", isActive: item.isCurrentlySnoozed) {
+                                withAnimation(DS.Motion.spring(reduceMotion)) { showSnoozePicker = true }
+                            }
+                        }
+                    }
+
+                    DSIconButton(
+                        systemImage: item.status == .open ? "archivebox" : "arrow.uturn.backward",
+                        label: item.status == .open ? "Archive" : "Restore",
+                        action: onToggleArchive
+                    )
+                }
+            }
+        }
+        .padding(.horizontal, DS.Space.md)
+        .padding(.top, DS.Space.xs)
+        .padding(.bottom, DS.Space.md)
+    }
+
+    private func pickSnooze(_ option: SnoozeOption) {
+        guard pickedSnooze == nil else { return }
+        haptics.fire(.snoozePicked)
+        pickedSnooze = option
+        Task {
+            try? await Task.sleep(for: .milliseconds(220))
+            onSnooze(option.minutes)
+        }
+    }
+
+    // MARK: Drag down to dismiss
+
+    private var dismissDrag: some Gesture {
+        DragGesture(minimumDistance: 6)
+            .onChanged { value in
+                dragOffset = max(0, value.translation.height)
+            }
+            .onEnded { value in
+                if value.translation.height > 80 || value.predictedEndTranslation.height > 220 {
+                    onClose()
+                    dragOffset = 0
+                } else {
+                    withAnimation(DS.Motion.spring(reduceMotion)) { dragOffset = 0 }
+                }
+            }
+    }
+}
+
+/// Minimal Markdown: paragraphs with inline styles, and steps as a tight list.
+struct MarkdownBlocksView: View {
+    let source: String
+
+    private enum Block: Hashable {
+        case paragraph(String)
+        case listItem(marker: String, text: String)
+        case gap
+    }
+
+    var body: some View {
+        let blocks = Self.parse(source)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                blockView(block)
+                    .padding(.top, topPadding(index: index, blocks: blocks))
+            }
+        }
+        .textSelection(.enabled)
+    }
+
+    @ViewBuilder
+    private func blockView(_ block: Block) -> some View {
+        switch block {
+        case .paragraph(let text):
+            inline(text)
+                .fixedSize(horizontal: false, vertical: true)
+        case .listItem(let marker, let text):
+            HStack(alignment: .firstTextBaseline, spacing: DS.Space.sm) {
+                Text(marker)
+                    .font(DS.Font.mono)
+                    .foregroundStyle(DS.Color.fg3)
+                    .frame(minWidth: 12, alignment: .leading)
+                inline(text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .gap:
+            EmptyView()
+        }
+    }
+
+    private func inline(_ text: String) -> Text {
+        let attributed = (try? AttributedString(
+            markdown: text,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )) ?? AttributedString(text)
+        return Text(attributed)
+            .font(DS.Font.body)
+            .foregroundStyle(DS.Color.fg2)
+    }
+
+    private func topPadding(index: Int, blocks: [Block]) -> CGFloat {
+        guard index > 0 else { return 0 }
+        if case .gap = blocks[index] { return 0 }
+        if case .listItem = blocks[index], case .listItem = blocks[index - 1] { return DS.Space.xxs }
+        if case .gap = blocks[index - 1] { return DS.Space.md }
+        return DS.Space.sm
+    }
+
+    private static func parse(_ source: String) -> [Block] {
+        var blocks: [Block] = []
+        for rawLine in source.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty {
+                if let last = blocks.last, last != .gap { blocks.append(.gap) }
+                continue
+            }
+            if let match = line.range(of: #"^[-*•]\s+"#, options: .regularExpression) {
+                blocks.append(.listItem(marker: "•", text: String(line[match.upperBound...])))
+            } else if let match = line.range(of: #"^\d+[.)]\s+"#, options: .regularExpression) {
+                let marker = line[match].trimmingCharacters(in: .whitespaces)
+                blocks.append(.listItem(marker: marker, text: String(line[match.upperBound...])))
+            } else if let match = line.range(of: #"^#{1,6}\s+"#, options: .regularExpression) {
+                blocks.append(.paragraph("**\(line[match.upperBound...])**"))
+            } else {
+                blocks.append(.paragraph(line))
+            }
+        }
+        while blocks.last == .gap { blocks.removeLast() }
+        return blocks
     }
 }

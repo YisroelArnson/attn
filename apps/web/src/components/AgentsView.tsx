@@ -1,19 +1,28 @@
 import { useCallback, useEffect, useState } from "react";
+import { Check, Copy, Pencil } from "lucide-react";
 import {
-  AGENT_ROLE_OPTIONS,
-  type AgentRole,
   type AttnAgent,
   type AttnInvite,
   type ConnectionConfig,
   type CreatedInviteResponse,
+  type SimpleAccess,
   createInvite,
   deleteAgent,
   deleteInvite,
   fetchAgents,
   fetchInvites,
   formatRelativeTime,
+  toSimpleAccess,
   updateAgent,
 } from "../api.js";
+import { SegmentedControl } from "./SegmentedControl.js";
+
+const ACCESS_SEGMENTS: ReadonlyArray<{ value: SimpleAccess; label: string }> = [
+  { value: "read_own", label: "Standard" },
+  { value: "admin", label: "Full" },
+];
+
+const setupPrompt = (invite: CreatedInviteResponse) => invite.setupPrompt ?? invite.botPrompt;
 
 interface AgentsViewProps {
   config: ConnectionConfig;
@@ -25,12 +34,19 @@ export function AgentsView({ config }: AgentsViewProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [name, setName] = useState("");
-  const [role, setRole] = useState<AgentRole>("read_own");
-  const [project, setProject] = useState("");
   const [creating, setCreating] = useState(false);
   const [createdInvite, setCreatedInvite] = useState<CreatedInviteResponse | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+
+  useEffect(() => {
+    if (!confirmRemoveId) return;
+    const timer = window.setTimeout(() => setConfirmRemoveId(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [confirmRemoveId]);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -55,23 +71,16 @@ export function AgentsView({ config }: AgentsViewProps) {
     setCopiedKey(key);
     window.setTimeout(() => {
       setCopiedKey((curr) => (curr === key ? null : curr));
-    }, 1800);
+    }, 2000);
   }
 
-  async function handleCreateInvite(e: React.FormEvent) {
-    e.preventDefault();
-    if (!name.trim()) return;
+  async function handleOneClickInvite() {
     setCreating(true);
     setError(null);
     try {
-      const res = await createInvite(config, {
-        name: name.trim(),
-        role,
-        project: project.trim() || undefined,
-      });
+      const res = await createInvite(config, {});
       setCreatedInvite(res);
-      setName("");
-      setProject("");
+      copyText("prompt", setupPrompt(res));
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create invite");
@@ -80,13 +89,27 @@ export function AgentsView({ config }: AgentsViewProps) {
     }
   }
 
-  async function handleRoleChange(agent: AttnAgent, nextRole: AgentRole) {
+  async function handleAccessChange(agent: AttnAgent, nextRole: SimpleAccess) {
     setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, role: nextRole } : a)));
     try {
       const updated = await updateAgent(config, agent.id, { role: nextRole });
       setAgents((prev) => prev.map((a) => (a.id === agent.id ? updated : a)));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update permission");
+      setError(err instanceof Error ? err.message : "Failed to update access");
+      void loadAll();
+    }
+  }
+
+  async function handleCommitRename(agent: AttnAgent) {
+    const trimmed = renameDraft.trim();
+    setRenamingId(null);
+    if (!trimmed || trimmed === agent.name) return;
+    setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, name: trimmed } : a)));
+    try {
+      const updated = await updateAgent(config, agent.id, { name: trimmed });
+      setAgents((prev) => prev.map((a) => (a.id === agent.id ? updated : a)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to rename agent");
       void loadAll();
     }
   }
@@ -123,10 +146,10 @@ export function AgentsView({ config }: AgentsViewProps) {
   return (
     <div className="agents-page">
       <div className="agents-header">
-        <div>
+        <div className="agents-header-text">
           <h1 className="page-title">Agents</h1>
           <p className="page-subtitle">
-            Create single-use invite links with scoped permissions, and manage or revoke connected agents anytime.
+            Each agent gets its own revocable token. New agents start with Standard access (post + read own); upgrade any trusted agent to Full below.
           </p>
         </div>
         <button type="button" className="btn btn-sm btn-ghost" onClick={() => void loadAll()} disabled={loading}>
@@ -136,138 +159,82 @@ export function AgentsView({ config }: AgentsViewProps) {
 
       {error ? (
         <div className="banner" role="alert">
-          <span>{error}</span>
+          <span className="banner-text">{error}</span>
         </div>
       ) : null}
 
-      <section className="card-panel">
-        <h2 className="panel-heading">Add an Agent</h2>
-        <form onSubmit={handleCreateInvite}>
-          <div className="grid-12">
-            <div className="field col-6">
-              <label htmlFor="agent-name">Name</label>
-              <input
-                id="agent-name"
-                type="text"
-                placeholder="grokbot, claude-mac, codex…"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-              />
+      <section className="card-panel add-agent">
+        {createdInvite ? (
+          <div className="invite-ready" key="invite">
+            <div className="invite-ready-head">
+              <h2 className="invite-ready-title">Setup prompt copied</h2>
+              <span className="invite-ready-meta">
+                Single use · expires in 15 min · safe against link previews
+              </span>
             </div>
 
-            <div className="field col-6">
-              <label htmlFor="agent-project">Default project (optional)</label>
-              <input
-                id="agent-project"
-                type="text"
-                placeholder="e.g. billing-api"
-                value={project}
-                onChange={(e) => setProject(e.target.value)}
-              />
-            </div>
+            <p className="prompt-hint">
+              Paste into any agent (Claude Code, Codex, Gemini, Grokbot, or a web bot). It names itself, claims its token, and sends a confirmation.
+            </p>
 
-            <div className="field col-12">
-              <label>Permission level</label>
-              <div className="role-grid" role="radiogroup" aria-label="Permission level">
-                {AGENT_ROLE_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={role === opt.value}
-                    className="role-card"
-                    data-selected={role === opt.value}
-                    onClick={() => setRole(opt.value)}
-                  >
-                    <span className="role-card-title">{opt.label}</span>
-                    <span className="role-card-desc">{opt.hint}</span>
-                  </button>
-                ))}
-              </div>
+            <pre className="prompt-preview">{setupPrompt(createdInvite)}</pre>
+
+            <div className="invite-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => copyText("prompt", setupPrompt(createdInvite))}
+              >
+                {copiedKey === "prompt" ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+                {copiedKey === "prompt" ? "Copied" : "Copy setup prompt"}
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={() => copyText("url", createdInvite.claimUrl)}>
+                {copiedKey === "url" ? "Copied link" : "Copy raw link"}
+              </button>
+              <span className="invite-actions-spacer" />
+              <button type="button" className="btn btn-ghost" onClick={() => setCreatedInvite(null)}>
+                Done
+              </button>
             </div>
           </div>
+        ) : (
+          <div className="add-agent-form" key="idle">
+            <div className="invite-ready-head">
+              <h2 className="invite-ready-title">Connect a new agent</h2>
+              <span className="invite-ready-meta">
+                One click generates a single-use invite with Standard access. The agent names itself when it connects.
+              </span>
+            </div>
 
-          <div className="form-footer">
-            <button type="submit" className="btn btn-primary" disabled={creating || !name.trim()}>
-              {creating ? "Creating link…" : "Create One-Time Invite Link"}
-            </button>
+            <div className="form-footer">
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={creating}
+                onClick={() => void handleOneClickInvite()}
+              >
+                <Copy size={15} aria-hidden="true" />
+                {creating ? "Creating invite…" : "Copy setup prompt"}
+              </button>
+            </div>
           </div>
-        </form>
+        )}
       </section>
-
-      {createdInvite ? (
-        <section className="invite-ready">
-          <div className="invite-ready-head">
-            <span className="invite-ready-title">Invite ready for {createdInvite.invite.name}</span>
-            <span className="pill-subtle">Single-use · expires in 15m</span>
-          </div>
-
-          <code className="invite-url">{createdInvite.claimUrl}</code>
-
-          <div className="invite-actions-grid">
-            <div className="prompt-option-card">
-              <div>
-                <div className="prompt-option-title">Web Bot (Grokbot, Claude Web, etc.)</div>
-                <div className="prompt-option-sub">
-                  Paste this prompt so the bot fetches its token and saves the instructions.
-                </div>
-              </div>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => copyText("bot", createdInvite.botPrompt)}
-              >
-                {copiedKey === "bot" ? "Copied prompt!" : "Copy Bot Prompt"}
-              </button>
-            </div>
-
-            <div className="prompt-option-card">
-              <div>
-                <div className="prompt-option-title">Local Agent (Claude Code, Codex, Gemini)</div>
-                <div className="prompt-option-sub">
-                  Claims the token to ~/.config/attn and installs the attn skill across local agents.
-                </div>
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => copyText("local", createdInvite.localAgentPrompt)}
-              >
-                {copiedKey === "local" ? "Copied setup prompt!" : "Copy Local Setup Prompt"}
-              </button>
-            </div>
-          </div>
-
-          <div className="dialog-actions">
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={() => copyText("url", createdInvite.claimUrl)}
-            >
-              {copiedKey === "url" ? "Copied URL!" : "Copy Raw URL"}
-            </button>
-          </div>
-        </section>
-      ) : null}
 
       {invites.length > 0 ? (
         <section>
-          <h2 className="panel-heading">Pending Invites ({invites.length})</h2>
+          <h2 className="panel-heading">Pending invites ({invites.length})</h2>
           <ul className="agents-table-list">
             {invites.map((inv) => (
               <li key={inv.id} className="agent-table-row">
                 <div className="col-4">
-                  <div className="agent-name">{inv.name}</div>
-                  {inv.project ? <div className="agent-sub">{inv.project}</div> : null}
+                  <div className="agent-name">{inv.name || "Pending agent"}</div>
                 </div>
                 <div className="col-3 status-cell">
                   Unclaimed · {Math.max(1, Math.round((inv.expiresAt - Date.now()) / 60_000))}m left
                 </div>
                 <div className="col-3">
-                  <span className="pill-subtle">
-                    {AGENT_ROLE_OPTIONS.find((r) => r.value === inv.role)?.label ?? inv.role}
-                  </span>
+                  <span className="pill-subtle">{toSimpleAccess(inv.role) === "admin" ? "Full" : "Standard"}</span>
                 </div>
                 <div className="col-2 agent-actions-cell">
                   <button
@@ -285,31 +252,64 @@ export function AgentsView({ config }: AgentsViewProps) {
       ) : null}
 
       <section>
-        <h2 className="panel-heading">Connected Agents ({agents.length})</h2>
+        <h2 className="panel-heading">Connected agents ({agents.length})</h2>
         {agents.length === 0 ? (
-          <p className="empty-sub">No agents connected yet. Create an invite link above to connect one.</p>
+          <p className="empty-sub">No agents connected yet. Click Copy setup prompt above to connect one.</p>
         ) : (
           <>
             <div className="agents-table-head">
               <div className="col-4">Agent</div>
               <div className="col-3">Status</div>
-              <div className="col-3">Permission</div>
+              <div className="col-3">Access</div>
               <div className="col-2" style={{ textAlign: "right" }}>Actions</div>
             </div>
             <ul className="agents-table-list">
               {agents.map((agent) => {
                 const revoked = agent.revokedAt !== null;
+                const isEditing = renamingId === agent.id;
                 return (
                   <li key={agent.id} className="agent-table-row" data-revoked={revoked}>
                     <div className="col-4">
-                      <div className="agent-name">{agent.name}</div>
-                      <div className="agent-sub">
-                        {agent.tokenPrefix}…{agent.project ? ` · ${agent.project}` : ""}
-                      </div>
+                      {isEditing ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleCommitRename(agent);
+                          }}
+                        >
+                          <input
+                            className="agent-rename-input"
+                            type="text"
+                            value={renameDraft}
+                            autoFocus
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onBlur={() => void handleCommitRename(agent)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape") {
+                                setRenamingId(null);
+                              }
+                            }}
+                          />
+                        </form>
+                      ) : (
+                        <button
+                          type="button"
+                          className="agent-name-btn"
+                          title="Click to rename"
+                          onClick={() => {
+                            setRenamingId(agent.id);
+                            setRenameDraft(agent.name);
+                          }}
+                        >
+                          <span className="agent-name">{agent.name}</span>
+                          <Pencil size={12} className="agent-rename-icon" aria-hidden="true" />
+                        </button>
+                      )}
+                      <div className="agent-sub">{agent.tokenPrefix}…</div>
                     </div>
 
                     <div className="col-3 status-cell">
-                      <span className="status-dot" data-revoked={revoked} />
+                      {revoked ? null : <Check className="status-check" size={14} aria-hidden="true" />}
                       <span>
                         {revoked
                           ? "Revoked"
@@ -320,19 +320,18 @@ export function AgentsView({ config }: AgentsViewProps) {
                     </div>
 
                     <div className="col-3">
-                      <select
-                        aria-label={`Permission for ${agent.name}`}
-                        className="agent-role-select"
-                        value={agent.role}
-                        disabled={revoked}
-                        onChange={(e) => void handleRoleChange(agent, e.target.value as AgentRole)}
-                      >
-                        {AGENT_ROLE_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
+                      {revoked ? (
+                        <span className="pill-subtle">
+                          {toSimpleAccess(agent.role) === "admin" ? "Full" : "Standard"}
+                        </span>
+                      ) : (
+                        <SegmentedControl
+                          ariaLabel={`Access for ${agent.name}`}
+                          options={ACCESS_SEGMENTS}
+                          value={toSimpleAccess(agent.role)}
+                          onChange={(next) => void handleAccessChange(agent, next)}
+                        />
+                      )}
                     </div>
 
                     <div className="col-2 agent-actions-cell">
@@ -345,10 +344,18 @@ export function AgentsView({ config }: AgentsViewProps) {
                       </button>
                       <button
                         type="button"
-                        className="btn btn-sm btn-ghost btn-danger"
-                        onClick={() => void handleDeleteAgent(agent)}
+                        className="btn btn-sm btn-danger"
+                        data-confirm={confirmRemoveId === agent.id}
+                        onClick={() => {
+                          if (confirmRemoveId === agent.id) {
+                            setConfirmRemoveId(null);
+                            void handleDeleteAgent(agent);
+                          } else {
+                            setConfirmRemoveId(agent.id);
+                          }
+                        }}
                       >
-                        Remove
+                        {confirmRemoveId === agent.id ? "Confirm remove" : "Remove"}
                       </button>
                     </div>
                   </li>

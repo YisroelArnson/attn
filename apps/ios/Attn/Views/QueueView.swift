@@ -3,385 +3,311 @@ import UIKit
 
 struct QueueView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Bindable var store: AttnStore
 
+    @AppStorage("density") private var density: RowDensity = .comfortable
+
     @State private var showArchived = false
-    @State private var inspectedItem: AttnItem?
-    @State private var unopenableSchemeNotice: String?
     @State private var showAgents = false
     @State private var showSettings = false
-    @State private var hapticCount = 0
-
-    private var activeQueue: [AttnItem] {
-        store.items.filter { !$0.isCurrentlySnoozed }
-    }
-
-    private var snoozedQueue: [AttnItem] {
-        store.items
-            .filter { $0.isCurrentlySnoozed }
-            .sorted { ($0.snoozedUntil ?? 0) < ($1.snoozedUntil ?? 0) }
-    }
-
-    private var primaryList: [AttnItem] {
-        showArchived ? store.doneItems : activeQueue
-    }
-
-    private var dateLabels: [String?] {
-        var lastDay = ""
-        return primaryList.map { item in
-            let day = item.shortDayLabel
-            if day != lastDay {
-                lastDay = day
-                return day
-            }
-            return nil
-        }
-    }
+    /// Re-evaluates snooze expiry and relative times while the app stays open.
+    @State private var clock = Date()
 
     var body: some View {
         NavigationStack {
-            Group {
-                if !store.isConfigured {
-                    unconfiguredView
-                } else if store.isLoading && store.items.isEmpty && store.doneItems.isEmpty {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    feedList
-                }
-            }
-            .background(Color(.systemBackground).ignoresSafeArea())
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        showArchived = false
-                    } label: {
-                        Text("attn")
-                            .font(.headline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if store.isConfigured {
-                        Button("Agents") {
-                            showAgents = true
+            content
+                .background(DS.Color.canvas.ignoresSafeArea())
+                .navigationTitle("attn")
+                .toolbarTitleDisplayMode(.inlineLarge)
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        if store.isConfigured {
+                            Button { showAgents = true } label: {
+                                Label("Agents", systemImage: "person.2")
+                            }
                         }
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    }
-
-                    Button {
-                        showSettings = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .accessibilityLabel("Settings")
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if let undo = store.undoCandidate {
-                    undoBar(label: undo.label)
-                        .padding(.bottom, 16)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
-            .animation(.snappy(duration: 0.22), value: store.undoCandidate != nil)
-            .sensoryFeedback(.impact(flexibility: .soft), trigger: hapticCount)
-            .sheet(isPresented: $showAgents) {
-                AgentsView(store: store)
-            }
-            .sheet(isPresented: $showSettings) {
-                SettingsView(store: store)
-            }
-            .sheet(item: $inspectedItem, onDismiss: {
-                unopenableSchemeNotice = nil
-            }) { item in
-                ContextPeekView(
-                    item: item,
-                    notice: unopenableSchemeNotice,
-                    onOpenSession: {
-                        inspectedItem = nil
-                        openItemURL(item)
-                    },
-                    onSnooze: { minutes in
-                        hapticCount += 1
-                        store.snooze(item, minutes: minutes)
-                        inspectedItem = nil
-                    },
-                    onToggleDone: {
-                        hapticCount += 1
-                        store.toggleStatus(item)
-                        inspectedItem = nil
-                    },
-                    onDelete: {
-                        hapticCount += 1
-                        store.delete(item)
-                        inspectedItem = nil
-                    }
-                )
-                .presentationDetents([.fraction(0.72), .large])
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(24)
-            }
-            .task(id: store.serverURL) {
-                await store.refresh(force: true)
-            }
-            .task(id: "\(store.serverURL)|poll") {
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(4))
-                    if scenePhase == .active, store.isConfigured {
-                        await store.refresh()
+                        Button { showSettings = true } label: {
+                            Label("Settings", systemImage: "gearshape")
+                        }
                     }
                 }
-            }
-            .onChange(of: scenePhase) { _, newPhase in
-                if newPhase == .active {
-                    Task { await store.refresh() }
+        }
+        .overlay(alignment: .top) { toastLayer }
+        .dsHaptics(store.haptics)
+        .tint(DS.Color.fg1)
+        .sheet(isPresented: $showAgents) {
+            AgentsView(store: store)
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView(store: store)
+        }
+        .task(id: store.serverURL) {
+            await store.refresh(force: true)
+            await store.loadAgentsQuietly()
+        }
+        .task(id: "\(store.serverURL)|poll") {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(4))
+                if scenePhase == .active, store.isConfigured {
+                    await store.refresh()
                 }
+                if Date().timeIntervalSince(clock) >= 30 {
+                    clock = Date()
+                }
+            }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                clock = Date()
+                Task { await store.refresh() }
             }
         }
     }
 
-    private var feedList: some View {
-        List {
-            if let error = store.errorMessage {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
-                .listRowBackground(Color.clear)
-            }
+    // MARK: - Content
 
-            // Primary Queue / Archived Section
-            Section {
-                Text(showArchived ? "ARCHIVED (\(store.doneItems.count))" : "NEEDS YOUR ATTENTION")
-                    .font(.system(size: 11, weight: .medium))
-                    .tracking(1.1)
-                    .foregroundStyle(.tertiary)
-                    .padding(.leading, 18)
-                    .padding(.top, 14)
-                    .padding(.bottom, 4)
+    @ViewBuilder
+    private var content: some View {
+        if !store.isConfigured {
+            unconfiguredView
+        } else if store.isLoading && store.items.isEmpty && store.doneItems.isEmpty {
+            ProgressView()
+                .tint(DS.Color.fg3)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            queueList
+        }
+    }
+
+    private var queueList: some View {
+        let entries = buildEntries(now: clock)
+        return List {
+            ForEach(entries) { entry in
+                entryView(entry)
+                    .listRowInsets(entry.insets)
                     .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
-                    .listRowBackground(Color.clear)
-
-                if primaryList.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(showArchived ? "Nothing archived" : "Queue is clear")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.primary)
-                        Text(showArchived ? "Items you settle appear here." : "Updates and questions from your agents appear here.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.leading, 18)
-                    .padding(.vertical, 20)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
-                    .listRowBackground(Color.clear)
-                } else {
-                    ForEach(Array(primaryList.enumerated()), id: \.element.id) { index, item in
-                        ItemRowView(
-                            item: item,
-                            dateLabel: dateLabels[index],
-                            snoozeLabel: nil,
-                            onTap: { handleTap(item) },
-                            onLongPress: {
-                                store.markSeen(item)
-                                unopenableSchemeNotice = nil
-                                inspectedItem = item
-                            }
-                        )
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 20))
-                        .listRowBackground(Color.clear)
-                        // Swipe RIGHT -> Archive / Settle
-                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                            Button {
-                                hapticCount += 1
-                                store.toggleStatus(item)
-                            } label: {
-                                Label(
-                                    item.status == .open ? "Archive" : "Restore",
-                                    systemImage: item.status == .open ? "archivebox" : "arrow.uturn.backward"
-                                )
-                            }
-                            .tint(item.status == .open ? Color(red: 0.482, green: 0.514, blue: 0.922) : .blue)
-                        }
-                        // Swipe LEFT -> Snooze (10m / 1h / 24h)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            if item.status == .open {
-                                Button {
-                                    hapticCount += 1
-                                    store.snooze(item, minutes: 60 * 24)
-                                } label: {
-                                    Text("24h")
-                                }
-                                .tint(Color(.systemGray3))
-
-                                Button {
-                                    hapticCount += 1
-                                    store.snooze(item, minutes: 60)
-                                } label: {
-                                    Text("1h")
-                                }
-                                .tint(Color(.systemGray2))
-
-                                Button {
-                                    hapticCount += 1
-                                    store.snooze(item, minutes: 10)
-                                } label: {
-                                    Text("10m")
-                                }
-                                .tint(Color(.systemGray))
-                            }
-                        }
-                    }
-                }
+                    .listRowBackground(DS.Color.canvas)
             }
-
-            // Quiet Snoozed Section (only when snoozed items exist)
-            if !showArchived && !snoozedQueue.isEmpty {
-                Section {
-                    Text("SNOOZED (\(snoozedQueue.count))")
-                        .font(.system(size: 11, weight: .medium))
-                        .tracking(1.1)
-                        .foregroundStyle(.tertiary)
-                        .padding(.leading, 18)
-                        .padding(.top, 28)
-                        .padding(.bottom, 4)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
-                        .listRowBackground(Color.clear)
-
-                    ForEach(snoozedQueue) { item in
-                        ItemRowView(
-                            item: item,
-                            dateLabel: nil,
-                            snoozeLabel: item.snoozeRemainingLabel,
-                            onTap: { handleTap(item) },
-                            onLongPress: {
-                                unopenableSchemeNotice = nil
-                                inspectedItem = item
-                            }
-                        )
-                        .opacity(0.68)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 20))
-                        .listRowBackground(Color.clear)
-                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                            Button {
-                                hapticCount += 1
-                                store.snooze(item, minutes: nil)
-                            } label: {
-                                Label("Wake", systemImage: "bell")
-                            }
-                            .tint(.blue)
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button {
-                                hapticCount += 1
-                                store.toggleStatus(item)
-                            } label: {
-                                Label("Archive", systemImage: "archivebox")
-                            }
-                            .tint(Color(red: 0.482, green: 0.514, blue: 0.922))
-                        }
-                    }
-                }
-            }
-
-            // Quiet footer toggle for Archived
-            Button {
-                withAnimation(.snappy(duration: 0.18)) {
-                    showArchived.toggle()
-                }
-            } label: {
-                Text(
-                    showArchived
-                        ? "← Back to Queue"
-                        : "View Archived\(store.doneItems.isEmpty ? "" : " (\(store.doneItems.count))")"
-                )
-                .font(.footnote)
-                .foregroundStyle(.tertiary)
-                .padding(.leading, 18)
-                .padding(.vertical, 22)
-            }
-            .buttonStyle(.plain)
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 20, trailing: 20))
-            .listRowBackground(Color.clear)
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 0)
+        .contentMargins(.bottom, DS.Space.xxxl, for: .scrollContent)
+        .scrollIndicators(.hidden)
         .refreshable {
             await store.refresh(force: true)
         }
+        .animation(DS.Motion.spring(reduceMotion), value: entries.map(\.id))
+        .animation(DS.Motion.spring(reduceMotion), value: density)
     }
+
+    @ViewBuilder
+    private func entryView(_ entry: QueueEntry) -> some View {
+        switch entry {
+        case .sectionLabel(_, let title, _):
+            Text(title)
+                .dsLabel()
+                .accessibilityAddTraits(.isHeader)
+
+        case .groupLabel(_, let title, _):
+            Text(title)
+                .font(DS.Font.caption)
+                .foregroundStyle(DS.Color.fg3)
+                .lineLimit(1)
+
+        case .spacer(_, let height):
+            Color.clear
+                .frame(height: height)
+                .accessibilityHidden(true)
+
+        case .row(let item, let mode):
+            ItemRowView(
+                item: item,
+                mode: mode,
+                density: density,
+                agentName: store.agentName(for: item),
+                haptics: store.haptics,
+                onTap: { handleTap(item) },
+                onOpenSession: { openItemURL(item) },
+                onArchive: { store.toggleStatus(item) },
+                onTogglePin: { store.togglePin(item) },
+                onSnooze: { minutes in store.snooze(item, minutes: minutes) }
+            )
+
+        case .archivedToggle(let count, _):
+            Button {
+                withAnimation(DS.Motion.spring(reduceMotion)) {
+                    showArchived.toggle()
+                }
+            } label: {
+                HStack(spacing: DS.Space.xs) {
+                    Text("Archived (\(count))")
+                        .dsLabel()
+                    Image(systemName: "chevron.right")
+                        .font(DS.Font.label)
+                        .foregroundStyle(DS.Color.fg3)
+                        .rotationEffect(.degrees(showArchived ? 90 : 0))
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 32)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showArchived ? "Hide archived" : "Show archived, \(count) items")
+        }
+    }
+
+    // MARK: - Sections & groups
+
+    /// PINNED → NEEDS YOUR ATTENTION → SNOOZED (n) → ARCHIVED (n) toggle, expanding in place.
+    private func buildEntries(now: Date) -> [QueueEntry] {
+        var entries: [QueueEntry] = []
+
+        func addSection(_ key: String, title: String?, groups: [ItemGroup], mode: RowMode) {
+            guard !groups.isEmpty else { return }
+            if let title {
+                entries.append(.sectionLabel(
+                    id: "section-\(key)",
+                    title: title,
+                    topPadding: entries.isEmpty ? DS.Space.sm : DS.Space.sectionGap
+                ))
+            }
+            for (index, group) in groups.enumerated() {
+                let gap = index == 0 ? DS.Space.xs : DS.Space.groupGap
+                if density == .comfortable, let project = group.project {
+                    entries.append(.groupLabel(id: "group-\(key)-\(group.id)", title: project, topPadding: gap))
+                } else {
+                    entries.append(.spacer(id: "gap-\(key)-\(group.id)", height: gap))
+                }
+                for item in group.items {
+                    entries.append(.row(item: item, mode: mode))
+                }
+            }
+        }
+
+        let nowMs = now.timeIntervalSince1970 * 1000.0
+        let open = store.items.filter { $0.status == .open }
+        let pinned = open.filter(\.isPinned)
+        let snoozed = open.filter { !$0.isPinned && ($0.snoozedUntil ?? 0) > nowMs }
+        let active = open.filter { !$0.isPinned && ($0.snoozedUntil ?? 0) <= nowMs }
+
+        addSection("pinned", title: "Pinned", groups: ItemGroup.make(pinned, sortKey: { $0.pinnedAt ?? 0 }), mode: .open)
+        addSection("attention", title: "Needs your attention", groups: ItemGroup.make(active), mode: .open)
+        addSection("snoozed", title: "Snoozed (\(snoozed.count))", groups: ItemGroup.make(snoozed), mode: .snoozed)
+
+        if !store.doneItems.isEmpty {
+            entries.append(.archivedToggle(
+                count: store.doneItems.count,
+                topPadding: entries.isEmpty ? DS.Space.sm : DS.Space.sectionGap
+            ))
+            if showArchived {
+                addSection(
+                    "archived",
+                    title: nil,
+                    groups: ItemGroup.make(store.doneItems, sortKey: { $0.updatedAt }),
+                    mode: .archived
+                )
+            }
+        }
+        return entries
+    }
+
+    // MARK: - Toast (top capsule, Liquid Glass)
+
+    private var toastLayer: some View {
+        ZStack {
+            if let toast = store.toast {
+                DSToastView(
+                    toast: toast,
+                    onAction: { store.performToastAction() },
+                    onDismiss: { store.dismissToast() }
+                )
+                .id(toast.id)
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .asymmetric(insertion: .opacity.combined(with: .offset(y: -14)), removal: .opacity)
+                )
+            }
+        }
+        .padding(.horizontal, DS.Space.gutter)
+        .padding(.top, DS.Space.xs)
+        .animation(
+            store.toast == nil ? DS.Motion.exit(reduceMotion) : DS.Motion.sheet(reduceMotion),
+            value: store.toast?.id
+        )
+    }
+
+    // MARK: - Unconfigured
 
     private var unconfiguredView: some View {
-        ContentUnavailableView {
-            Label("Connect to attn", systemImage: "tray")
-        } description: {
-            Text("Scan the pairing QR code from the attn web app or enter your server URL.")
-        } actions: {
-            Button("Connect Server") {
-                showSettings = true
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.primary)
+        VStack(alignment: .leading, spacing: DS.Space.sm) {
+            Text("Connect to attn")
+                .font(DS.Font.heading)
+                .foregroundStyle(DS.Color.fg1)
+            Text("Scan the pairing QR code from the attn web app, or enter your server URL.")
+                .font(DS.Font.caption)
+                .foregroundStyle(DS.Color.fg2)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Connect server") { showSettings = true }
+                .buttonStyle(DSButtonStyle(variant: .primary))
+                .padding(.top, DS.Space.sm)
         }
+        .padding(.horizontal, DS.Space.gutter)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
-    private func undoBar(label: String) -> some View {
-        HStack(spacing: 14) {
-            Text(label)
-                .font(.subheadline.weight(.medium))
-            Button("Undo") {
-                hapticCount += 1
-                store.undoLastToggle()
-            }
-            .font(.subheadline.weight(.semibold))
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .background(.regularMaterial, in: Capsule())
-        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
-    }
+    // MARK: - Opening items
 
     private func handleTap(_ item: AttnItem) {
-        if let url = item.parsedURL {
-            openItemURL(item, url: url)
+        if item.parsedURL != nil {
+            openItemURL(item)
         } else {
-            store.markSeen(item)
-            unopenableSchemeNotice = nil
-            inspectedItem = item
+            store.showNotice("No session link. Press and hold for details.")
         }
     }
 
-    private func openItemURL(_ item: AttnItem, url: URL? = nil) {
-        guard let target = url ?? item.parsedURL else { return }
+    private func openItemURL(_ item: AttnItem) {
+        guard let target = item.parsedURL else { return }
         store.markSeen(item)
         UIApplication.shared.open(target, options: [:]) { accepted in
             if !accepted {
                 Task { @MainActor in
-                    let scheme = target.scheme ?? "link"
-                    self.unopenableSchemeNotice = "No app on this iPhone handles \(scheme):// links."
-                    self.inspectedItem = item
+                    store.showNotice("No app on this iPhone opens \(target.scheme ?? "this"):// links.")
                 }
             }
+        }
+    }
+}
+
+// MARK: - Flat list entries
+
+private enum QueueEntry: Identifiable {
+    case sectionLabel(id: String, title: String, topPadding: CGFloat)
+    case groupLabel(id: String, title: String, topPadding: CGFloat)
+    case spacer(id: String, height: CGFloat)
+    case row(item: AttnItem, mode: RowMode)
+    case archivedToggle(count: Int, topPadding: CGFloat)
+
+    var id: String {
+        switch self {
+        case .sectionLabel(let id, _, _), .groupLabel(let id, _, _), .spacer(let id, _): id
+        case .row(let item, _): item.id
+        case .archivedToggle: "archived-toggle"
+        }
+    }
+
+    /// Labels carry their gap as top inset; rows get none so swipe buttons match the row's height.
+    var insets: EdgeInsets {
+        switch self {
+        case .sectionLabel(_, _, let top), .groupLabel(_, _, let top), .archivedToggle(_, let top):
+            EdgeInsets(top: top, leading: DS.Space.gutter, bottom: DS.Space.xs, trailing: DS.Space.gutter)
+        case .spacer:
+            EdgeInsets()
+        case .row:
+            EdgeInsets(top: 0, leading: DS.Space.rowInset, bottom: 0, trailing: DS.Space.rowInset)
         }
     }
 }

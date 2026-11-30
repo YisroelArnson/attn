@@ -23,6 +23,7 @@ export interface AttnItem {
   reply: string | null;
   seenAt: number | null;
   snoozedUntil: number | null;
+  pinnedAt: number | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -41,6 +42,7 @@ export interface UpdateItemInput {
   status?: AttnStatus;
   seenAt?: number | null;
   snoozedUntil?: number | null;
+  pinnedAt?: number | null;
   reply?: string | null;
 }
 
@@ -109,6 +111,7 @@ export interface QueueStore {
 
   // One-time invite links
   createInvite(invite: AttnInvite): Promise<AttnInvite>;
+  getInviteByCodeHash(codeHash: string): Promise<AttnInvite | null>;
   listActiveInvites(nowMs: number): Promise<AttnInvite[]>;
   claimInviteByCodeHash(
     codeHash: string,
@@ -121,17 +124,12 @@ export interface QueueStore {
 export interface AttnAuthConfig {
   /**
    * Required for owner read/write/dismiss and agent management operations.
-   * When unset (local dev), owner endpoints are open.
+   * Fail-closed by default: when unset and allowOpenLocal is not true, requests are rejected.
    */
   ownerToken?: string;
   /**
-   * Optional static write-only key for agent ingest.
-   * - If set: POST /api/in/:writeKey (or X-Write-Key / Bearer) must match writeKey, ownerToken, or a valid bot token.
-   * - If unset: POST /api/items is open (write-only; cannot read existing items).
+   * Explicit local-dev escape hatch ONLY (never set in production).
+   * When true and ownerToken is unset, owner and ingest endpoints allow unauthenticated local access.
    */
-  writeKey?: string;
-  /**
-   * Optional legacy static token for scoped agent read-back (GET /api/agent/items?project=... or ?agentId=...).
-   */
-  agentReadToken?: string;
+  allowOpenLocal?: boolean;
 }

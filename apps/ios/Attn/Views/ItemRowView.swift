@@ -1,99 +1,226 @@
 import SwiftUI
-import UIKit
 
+enum RowDensity: String, CaseIterable, Identifiable {
+    case comfortable
+    case compact
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .comfortable: "Comfortable"
+        case .compact: "Compact"
+        }
+    }
+}
+
+/// Where a row lives; decides its time label and swipe actions.
+enum RowMode {
+    case open
+    case snoozed
+    case archived
+}
+
+/// Snooze durations offered after tapping Snooze. `nil` minutes = wake now.
+struct SnoozeOption: Hashable {
+    let minutes: Int?
+    let label: String
+
+    static let standard = [
+        SnoozeOption(minutes: 10, label: "10m"),
+        SnoozeOption(minutes: 60, label: "1h"),
+        SnoozeOption(minutes: 60 * 24, label: "24h"),
+    ]
+
+    static func options(forSnoozed snoozed: Bool) -> [SnoozeOption] {
+        snoozed ? [SnoozeOption(minutes: nil, label: "now")] + standard : standard
+    }
+}
+
+/// Queue row: text only. Everything is native so it feels like Mail:
+/// - tap opens the session (native row highlight)
+/// - swipe right archives (full swipe), swipe left reveals Pin + Snooze
+/// - press and hold lifts the row into a native context menu with a preview
 struct ItemRowView: View {
     let item: AttnItem
-    let dateLabel: String?
-    let snoozeLabel: String?
+    let mode: RowMode
+    let density: RowDensity
+    let agentName: String?
+    let haptics: Haptics
     let onTap: () -> Void
-    let onLongPress: () -> Void
+    let onOpenSession: () -> Void
+    let onArchive: () -> Void
+    let onTogglePin: () -> Void
+    let onSnooze: (Int?) -> Void
 
-    private static let unreadPeriwinkle = Color(red: 0.482, green: 0.514, blue: 0.922)
-    private static let questionAmber = Color(red: 0.91, green: 0.569, blue: 0.227)
-
-    @State private var isPressing = false
-
-    private var isUnread: Bool {
-        item.seenAt == nil && item.status == .open && snoozeLabel == nil
-    }
+    @State private var showSnoozeOptions = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Group {
-                if isUnread {
-                    Circle()
-                        .fill(item.kind == .question ? Self.questionAmber : Self.unreadPeriwinkle)
-                        .frame(width: 6.5, height: 6.5)
-                } else {
-                    Color.clear.frame(width: 6.5, height: 6.5)
+        Button(action: onTap) { content }
+            .opacity(mode == .snoozed ? 0.6 : 1)
+            .contextMenu {
+                menuItems
+            } preview: {
+                ItemPreview(item: item, agentName: agentName)
+            }
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                Button(action: onArchive) {
+                    Label(
+                        mode == .archived ? "Restore" : "Archive",
+                        systemImage: mode == .archived ? "arrow.uturn.backward" : "archivebox"
+                    )
+                }
+                .tint(DS.Color.swipePrimary)
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                if mode != .archived {
+                    Button(action: onTogglePin) {
+                        Label(item.isPinned ? "Unpin" : "Pin", systemImage: item.isPinned ? "pin.slash" : "pin")
+                    }
+                    .tint(DS.Color.swipePrimary)
+
+                    if !item.isPinned {
+                        Button {
+                            showSnoozeOptions = true
+                        } label: {
+                            Label("Snooze", systemImage: "clock")
+                        }
+                        .tint(DS.Color.swipeSecondary)
+                    }
                 }
             }
-            .padding(.top, 6.5)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(item.displaySender)
-                        .font(.subheadline.weight(isUnread ? .semibold : .medium))
-                        .foregroundStyle(isUnread ? .primary : .secondary)
-                        .lineLimit(1)
-
-                    if let project = item.project, !project.isEmpty, project != item.displaySender {
-                        Text(project)
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                    }
-
-                    Spacer(minLength: 4)
-
-                    if let snoozeLabel {
-                        Text(snoozeLabel)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    } else if let dateLabel {
-                        Text(dateLabel)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.tertiary)
-                    } else {
-                        Text(item.relativeTime)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.quaternary)
+            .confirmationDialog("Snooze", isPresented: $showSnoozeOptions, titleVisibility: .hidden) {
+                ForEach(SnoozeOption.options(forSnoozed: mode == .snoozed), id: \.self) { option in
+                    Button(option.minutes == nil ? "Wake now" : "Snooze \(option.label)") {
+                        haptics.fire(.snoozePicked)
+                        onSnooze(option.minutes)
                     }
                 }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAction(named: mode == .archived ? "Restore" : "Archive", onArchive)
+            .modifier(OpenRowActions(mode: mode, item: item, onTogglePin: onTogglePin, onSnooze: onSnooze))
+    }
 
+    private var content: some View {
+        VStack(alignment: .leading, spacing: DS.Space.xxs) {
+            HStack(alignment: .firstTextBaseline, spacing: DS.Space.sm) {
                 Text(item.text)
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
+                    .font(DS.Font.body)
+                    .foregroundStyle(DS.Color.fg1)
+                    .lineLimit(density == .compact ? 1 : 2)
+                    .truncationMode(.tail)
                     .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                if let snippet = item.contextSnippet {
-                    Text(snippet)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                Text(timeLabel)
+                    .font(DS.Font.time)
+                    .foregroundStyle(DS.Color.fg3)
+                    .lineLimit(1)
+                    .frame(minWidth: 24, alignment: .trailing)
+            }
+
+            if density == .comfortable, let snippet = item.contextSnippet {
+                Text(snippet)
+                    .font(DS.Font.caption)
+                    .foregroundStyle(DS.Color.fg2)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+        }
+        .padding(.vertical, density == .compact ? DS.Space.rowVerticalCompact : DS.Space.rowVertical)
+        .padding(.horizontal, DS.Space.rowHorizontal)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private var menuItems: some View {
+        if item.parsedURL != nil {
+            Button(action: onOpenSession) {
+                Label("Open session", systemImage: "arrow.up.forward.app")
+            }
+        }
+        if mode != .archived {
+            Button(action: onTogglePin) {
+                Label(item.isPinned ? "Unpin" : "Pin", systemImage: item.isPinned ? "pin.slash" : "pin")
+            }
+            if !item.isPinned {
+                Menu {
+                    ForEach(SnoozeOption.options(forSnoozed: mode == .snoozed), id: \.self) { option in
+                        Button(option.minutes == nil ? "Wake now" : option.label) {
+                            haptics.fire(.snoozePicked)
+                            onSnooze(option.minutes)
+                        }
+                    }
+                } label: {
+                    Label("Snooze", systemImage: "clock")
                 }
             }
         }
-        .padding(.vertical, 8)
-        .padding(.horizontal, 4)
-        .scaleEffect(isPressing ? 0.985 : 1.0)
-        .animation(.snappy(duration: 0.14), value: isPressing)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            onTap()
+        Button(action: onArchive) {
+            Label(
+                mode == .archived ? "Restore" : "Archive",
+                systemImage: mode == .archived ? "arrow.uturn.backward" : "archivebox"
+            )
         }
-        .onLongPressGesture(
-            minimumDuration: 0.30,
-            maximumDistance: 18,
-            perform: {
-                let generator = UIImpactFeedbackGenerator(style: .medium)
-                generator.impactOccurred()
-                onLongPress()
-            },
-            onPressingChanged: { pressing in
-                isPressing = pressing
+    }
+
+    private var timeLabel: String {
+        if mode == .snoozed, let label = item.snoozeRemainingLabel { return label }
+        return item.relativeTime
+    }
+}
+
+/// VoiceOver equivalents of the left-swipe actions.
+private struct OpenRowActions: ViewModifier {
+    let mode: RowMode
+    let item: AttnItem
+    let onTogglePin: () -> Void
+    let onSnooze: (Int?) -> Void
+
+    func body(content: Content) -> some View {
+        if mode == .archived {
+            content
+        } else {
+            content
+                .accessibilityAction(named: item.isPinned ? "Unpin" : "Pin", onTogglePin)
+                .accessibilityAction(named: "Snooze 1 hour") { onSnooze(60) }
+        }
+    }
+}
+
+/// What lifts out of the list on press-and-hold: who posted it, the headline, and the agent's context.
+struct ItemPreview: View {
+    let item: AttnItem
+    let agentName: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.sm) {
+            HStack(spacing: DS.Space.xs) {
+                Text(meta)
+                    .font(DS.Font.caption)
+                    .foregroundStyle(DS.Color.fg3)
+                    .lineLimit(1)
+                Spacer(minLength: DS.Space.sm)
+                Text(item.relativeTime)
+                    .font(DS.Font.time)
+                    .foregroundStyle(DS.Color.fg3)
             }
-        )
+            Text(item.text)
+                .font(DS.Font.heading)
+                .foregroundStyle(DS.Color.fg1)
+                .fixedSize(horizontal: false, vertical: true)
+            if let context = item.context?.trimmingCharacters(in: .whitespacesAndNewlines), !context.isEmpty {
+                MarkdownBlocksView(source: context)
+            }
+        }
+        .padding(DS.Space.lg)
+        .frame(width: 340, alignment: .leading)
+        .background(DS.Color.canvas)
+    }
+
+    private var meta: String {
+        [agentName ?? item.source, item.project].compactMap { $0 }.joined(separator: " · ")
     }
 }

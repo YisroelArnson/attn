@@ -48,8 +48,6 @@ const app = createAttnApp({
   store: getStore(),
   auth: {
     ownerToken: process.env.ATTN_OWNER_TOKEN,
-    writeKey: process.env.ATTN_WRITE_KEY,
-    agentReadToken: process.env.ATTN_AGENT_READ_TOKEN,
   },
 });
 

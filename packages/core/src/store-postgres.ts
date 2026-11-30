@@ -43,8 +43,8 @@ export class PostgresQueueStore implements QueueStore {
     await this.ensureSchema();
     await this.query(
       `INSERT INTO attn_items (
-        id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, snoozed_until, created_at, updated_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+        id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, snoozed_until, pinned_at, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
       [
         item.id,
         item.text,
@@ -58,6 +58,7 @@ export class PostgresQueueStore implements QueueStore {
         item.reply,
         item.seenAt,
         item.snoozedUntil,
+        item.pinnedAt,
         item.createdAt,
         item.updatedAt,
       ]
@@ -68,7 +69,7 @@ export class PostgresQueueStore implements QueueStore {
   async get(id: string): Promise<AttnItem | null> {
     await this.ensureSchema();
     const res = await this.query(
-      `SELECT id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, snoozed_until, created_at, updated_at
+      `SELECT id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, snoozed_until, pinned_at, created_at, updated_at
        FROM attn_items WHERE id = $1`,
       [id]
     );
@@ -100,6 +101,10 @@ export class PostgresQueueStore implements QueueStore {
       params.push(patch.snoozedUntil);
       sets.push(`snoozed_until = $${params.length}`);
     }
+    if (patch.pinnedAt !== undefined) {
+      params.push(patch.pinnedAt);
+      sets.push(`pinned_at = $${params.length}`);
+    }
     if (patch.reply !== undefined) {
       params.push(patch.reply);
       sets.push(`reply = $${params.length}`);
@@ -108,7 +113,7 @@ export class PostgresQueueStore implements QueueStore {
     params.push(id);
     const res = await this.query(
       `UPDATE attn_items SET ${sets.join(", ")} WHERE id = $${params.length}
-       RETURNING id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, snoozed_until, created_at, updated_at`,
+       RETURNING id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, snoozed_until, pinned_at, created_at, updated_at`,
       params
     );
     const row = res.rows[0] as unknown as AttnRow | undefined;
@@ -258,6 +263,17 @@ export class PostgresQueueStore implements QueueStore {
     return invite;
   }
 
+  async getInviteByCodeHash(codeHash: string): Promise<AttnInvite | null> {
+    await this.ensureSchema();
+    const res = await this.query(
+      `SELECT id, code_hash, name, role, project, expires_at, claimed_at, agent_id, created_at
+       FROM attn_invites WHERE code_hash = $1`,
+      [codeHash]
+    );
+    const row = res.rows[0] as unknown as InviteRow | undefined;
+    return row ? rowToInvite(row) : null;
+  }
+
   async listActiveInvites(nowMs: number): Promise<AttnInvite[]> {
     await this.ensureSchema();
     const res = await this.query(
@@ -285,14 +301,15 @@ export class PostgresQueueStore implements QueueStore {
     if (!row) return null;
 
     const invite = rowToInvite(row);
+    const resolvedName = agentTemplate.name.trim() || invite.name.trim() || "agent";
     const agent: AttnAgent = {
       ...agentTemplate,
-      name: invite.name,
+      name: resolvedName,
       role: invite.role,
       project: invite.project,
     };
     await this.createAgent(agent);
-    return { invite, agent };
+    return { invite: { ...invite, name: resolvedName }, agent };
   }
 
   async deleteInvite(id: string): Promise<boolean> {

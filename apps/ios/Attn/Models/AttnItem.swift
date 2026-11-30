@@ -30,11 +30,16 @@ struct AttnItem: Identifiable, Codable, Hashable, Sendable {
     var reply: String?
     var seenAt: Double?
     var snoozedUntil: Double?
+    /// Unix ms when pinned. Optional so older servers (without pinning) still decode.
+    var pinnedAt: Double?
     let createdAt: Double
     var updatedAt: Double
 
+    var isPinned: Bool { pinnedAt != nil }
+
+    /// Pinned items are never snoozed.
     var isCurrentlySnoozed: Bool {
-        guard let snoozedUntil else { return false }
+        guard !isPinned, let snoozedUntil else { return false }
         return snoozedUntil > Date().timeIntervalSince1970 * 1000.0
     }
 
@@ -87,16 +92,6 @@ struct AttnItem: Identifiable, Codable, Hashable, Sendable {
         return createdDate.formatted(.dateTime.month(.abbreviated).day())
     }
 
-    var shortDayLabel: String {
-        createdDate.formatted(.dateTime.month(.abbreviated).day())
-    }
-
-    var displaySender: String {
-        if let source, !source.isEmpty { return source }
-        if let project, !project.isEmpty { return project }
-        return "agent"
-    }
-
     var contextSnippet: String? {
         guard let context else { return nil }
         let parts = context
@@ -110,14 +105,41 @@ struct AttnItem: Identifiable, Codable, Hashable, Sendable {
             .filter { !$0.isEmpty }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
+}
 
-    var metadataLine: String {
-        [source, project, relativeTime]
-            .compactMap { value in
-                guard let value, !value.isEmpty else { return nil }
-                return value
+/// Items from the same agent session (same `url`) form a group. Items without a `url` are groups of one.
+struct ItemGroup: Identifiable, Hashable, Sendable {
+    let id: String
+    let items: [AttnItem]
+
+    var project: String? {
+        items.lazy.compactMap { item -> String? in
+            guard let project = item.project, !project.isEmpty else { return nil }
+            return project
+        }.first
+    }
+
+    /// Groups ordered by their newest item (by `sortKey`); items within a group newest first.
+    static func make(_ items: [AttnItem], sortKey: (AttnItem) -> Double = { $0.createdAt }) -> [ItemGroup] {
+        var order: [String] = []
+        var buckets: [String: [AttnItem]] = [:]
+        for item in items {
+            let key: String
+            if let url = item.url?.trimmingCharacters(in: .whitespacesAndNewlines), !url.isEmpty {
+                key = "url:\(url)"
+            } else {
+                key = "item:\(item.id)"
             }
-            .joined(separator: " · ")
+            if buckets[key] == nil { order.append(key) }
+            buckets[key, default: []].append(item)
+        }
+        return order
+            .map { key in
+                ItemGroup(id: key, items: buckets[key, default: []].sorted { sortKey($0) > sortKey($1) })
+            }
+            .sorted { lhs, rhs in
+                (lhs.items.first.map(sortKey) ?? 0) > (rhs.items.first.map(sortKey) ?? 0)
+            }
     }
 }
 
@@ -152,6 +174,29 @@ enum AgentRole: String, Codable, CaseIterable, Sendable, Identifiable {
         case .readOwn: "Can post and read back only items it created."
         case .readAll: "Can post and read the entire board (read-only)."
         case .admin: "Can post, read all, and mark items done."
+        }
+    }
+
+    static let simpleChoices: [AgentRole] = [.readOwn, .admin]
+
+    var simpleAccess: AgentRole {
+        switch self {
+        case .admin, .readAll: .admin
+        case .readOwn, .write: .readOwn
+        }
+    }
+
+    var simpleLabel: String {
+        switch simpleAccess {
+        case .admin: "Full"
+        default: "Standard"
+        }
+    }
+
+    var simpleHint: String {
+        switch simpleAccess {
+        case .admin: "Read & settle the whole queue"
+        default: "Post items & read its own"
         }
     }
 }
@@ -212,6 +257,10 @@ struct InvitesListResponse: Codable, Sendable {
 struct CreatedInviteResponse: Codable, Sendable {
     let invite: AttnInvite
     let claimUrl: String
+    /// One prompt for any agent. Older servers omit it; fall back to `botPrompt`.
+    let setupPrompt: String?
     let botPrompt: String
     let localAgentPrompt: String
+
+    var prompt: String { setupPrompt ?? botPrompt }
 }

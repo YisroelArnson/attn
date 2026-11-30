@@ -4,8 +4,6 @@ export interface Env {
   DB: D1DatabaseLike;
   ASSETS?: { fetch(request: Request): Promise<Response> };
   ATTN_OWNER_TOKEN?: string;
-  ATTN_WRITE_KEY?: string;
-  ATTN_AGENT_READ_TOKEN?: string;
 }
 
 export default {
@@ -20,8 +18,6 @@ export default {
       store,
       auth: {
         ownerToken: env.ATTN_OWNER_TOKEN,
-        writeKey: env.ATTN_WRITE_KEY,
-        agentReadToken: env.ATTN_AGENT_READ_TOKEN,
       },
     });
 

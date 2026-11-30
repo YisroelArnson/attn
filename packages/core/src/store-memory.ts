@@ -62,6 +62,7 @@ export class MemoryQueueStore implements QueueStore {
       ...(patch.status !== undefined ? { status: patch.status } : {}),
       ...(patch.seenAt !== undefined ? { seenAt: patch.seenAt } : {}),
       ...(patch.snoozedUntil !== undefined ? { snoozedUntil: patch.snoozedUntil } : {}),
+      ...(patch.pinnedAt !== undefined ? { pinnedAt: patch.pinnedAt } : {}),
       ...(patch.reply !== undefined ? { reply: patch.reply } : {}),
       updatedAt,
     };
@@ -150,6 +151,13 @@ export class MemoryQueueStore implements QueueStore {
     return copy;
   }
 
+  async getInviteByCodeHash(codeHash: string): Promise<AttnInvite | null> {
+    for (const invite of this.invites.values()) {
+      if (invite.codeHash === codeHash) return { ...invite };
+    }
+    return null;
+  }
+
   async listActiveInvites(nowMs: number): Promise<AttnInvite[]> {
     return Array.from(this.invites.values())
       .filter((inv) => inv.claimedAt === null && inv.expiresAt > nowMs)
@@ -167,14 +175,16 @@ export class MemoryQueueStore implements QueueStore {
         if (invite.claimedAt !== null || invite.expiresAt <= claimedAt) {
           return null;
         }
+        const resolvedName = agentTemplate.name.trim() || invite.name.trim() || "agent";
         const agent: AttnAgent = {
           ...agentTemplate,
-          name: invite.name,
+          name: resolvedName,
           role: invite.role,
           project: invite.project,
         };
         const claimedInvite: AttnInvite = {
           ...invite,
+          name: resolvedName,
           claimedAt,
           agentId: agent.id,
         };

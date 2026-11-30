@@ -1,30 +1,23 @@
 # attn Setup Guide
 
-Everything you need to run **attn** locally, deploy to **Cloudflare** or **Vercel**, install the **iOS app**, and wire up **all your agents**.
+Everything you need to run **attn** locally, deploy to **Cloudflare** or **Vercel**, install the **iOS app**, and connect **all your agents** in one click.
 
 ---
 
-## 1. Generate Your Keys
+## 1. Generate Your Owner Token
 
-Generate two random secrets (and an optional third if you want agents to query back their own project's items):
+You only need **one** environment secret: `ATTN_OWNER_TOKEN`.
 
 ```bash
-# Used by your iPhone & Web UI to read/dismiss items
+# Master secret for signing in on Web (HttpOnly cookie) and pairing your iPhone
 openssl rand -hex 24   # -> ATTN_OWNER_TOKEN
-
-# Write-only key embedded in your agent ingest URL (/api/in/<writeKey>)
-# Cannot read any items on your board!
-openssl rand -hex 18   # -> ATTN_WRITE_KEY
-
-# Optional: allows agents to read back ONLY items matching ?project= or ?agentId=
-openssl rand -hex 18   # -> ATTN_AGENT_READ_TOKEN
 ```
 
-> **Tip:** If you leave `ATTN_WRITE_KEY` unset, `POST /api/items` is completely unauthenticated (still write-only — reading still requires `ATTN_OWNER_TOKEN`). Setting `ATTN_WRITE_KEY` is recommended on public URLs so random bots can't spam your queue, while keeping agent setup to a single URL (`https://<your-host>/api/in/<ATTN_WRITE_KEY>`).
+> **Fail-closed security:** Hosted deployments refuse all requests (`503`) if `ATTN_OWNER_TOKEN` is unset. Every agent you connect receives its own unique, revocable `attn_bot_...` token via a single-use invite — never share `ATTN_OWNER_TOKEN` with agents.
 
 ---
 
-## 2. Deploy to Cloudflare Workers + D1 (Recommended — Free Tier)
+## 2. Deploy to Cloudflare Workers + D1 (Free Tier)
 
 From the repo root:
 
@@ -43,29 +36,25 @@ npx wrangler d1 create attn-db
 Copy the `database_id` printed by Wrangler into `apps/cloudflare/wrangler.toml`, replacing `REPLACE_WITH_YOUR_D1_DATABASE_ID`.
 
 ```bash
-# 3. Apply the schema migration to D1
+# 3. Apply the schema migrations to D1
 npx wrangler d1 migrations apply attn-db --remote
 
-# 4. Set your secrets
+# 4. Set your owner token
 npx wrangler secret put ATTN_OWNER_TOKEN
-npx wrangler secret put ATTN_WRITE_KEY
-# Optional:
-npx wrangler secret put ATTN_AGENT_READ_TOKEN
 
 # 5. Deploy (serves BOTH the API and Web UI on one URL!)
 npx wrangler deploy
 ```
 
-Your board is live at `https://attn.<your-subdomain>.workers.dev` and your write-only agent ingest URL is:
-`https://attn.<your-subdomain>.workers.dev/api/in/<ATTN_WRITE_KEY>`
+Your board is live at `https://attn.<your-subdomain>.workers.dev`.
 
 ---
 
-## 3. Deploy to Vercel (Turso or Neon Postgres)
+## 3. Deploy to Vercel (Neon Postgres or Turso)
 
 `apps/vercel` automatically picks its database from environment variables:
-- **Turso (libSQL)** — set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`
 - **Neon / Vercel Postgres** — set `POSTGRES_URL` (or `DATABASE_URL`)
+- **Turso (libSQL)** — set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`
 
 The schema is created automatically on first request (`CREATE TABLE IF NOT EXISTS`).
 
@@ -83,13 +72,11 @@ cd apps/vercel
 npx vercel
 ```
 
-Then add your environment variables in the Vercel dashboard (or via `npx vercel env add`):
+Add your environment variables in the Vercel dashboard (or via `npx vercel env add`):
 - `ATTN_OWNER_TOKEN`
-- `ATTN_WRITE_KEY`
-- `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` *(or `POSTGRES_URL` / `DATABASE_URL`)*
-- Optional: `ATTN_AGENT_READ_TOKEN`
+- `POSTGRES_URL` / `DATABASE_URL` *(or `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN`)*
 
-And redeploy to production:
+And deploy to production:
 
 ```bash
 npx vercel --prod
@@ -100,7 +87,7 @@ npx vercel --prod
 1. Import this repo in Vercel.
 2. Set **Root Directory** to `apps/vercel`.
 3. Add the environment variables above.
-4. Click **Deploy** (`apps/vercel/vercel.json` already configures the workspace build command and SPA/API rewrites).
+4. Click **Deploy** (`apps/vercel/vercel.json` configures the workspace build command and SPA/API rewrites).
 
 ---
 
@@ -114,49 +101,38 @@ npx vercel --prod
 4. Connect your iPhone (or enable Wireless Debugging), select it as the run destination, and press **⌘R**.
 5. *(First time on a free Apple ID)* On iPhone: **Settings → General → VPN & Device Management → Trust your developer certificate**.
 
-### TestFlight (Paid Apple Developer Account)
-
-1. In Xcode, choose **Product → Archive** → **Distribute App → TestFlight & App Store**.
-2. Install via the TestFlight app on your iPhone (no 7-day re-signing!).
-
 ### 2-Second Pairing
 
-1. Open your deployed **attn** Web UI → click **Connect**.
-2. Enter your **Owner Token** and click **Save** (a QR code appears automatically).
+1. Open your deployed **attn** Web UI → click **Settings** (gear icon).
+2. Paste your **Owner Token** and click **Sign in** (sets an `HttpOnly` session cookie on Web and shows a pairing QR code).
 3. Open **attn** on your iPhone → **Settings** → **Scan Pairing QR Code**.
 
 ### Gestures on iOS
 - **Tap** an item → jumps straight into the agent's URL / session.
-- **Long-press (hard press)** → native iOS peek-and-pop card with the agent's full catch-up context + actions.
-- **Swipe left or right** → instant Done (with haptic feedback & Undo pill).
+- **Long-press** → full scrollable peek sheet with the agent's catch-up context + actions.
+- **Swipe right** → archive (with haptic feedback & Undo toast).
+- **Swipe left** → snooze (`10m`, `1h`, `24h`).
 
 ---
 
-## 5. Connect Your Agents (Claude Code, Codex, Gemini, T3 Code, Cursor, Grokbot)
+## 5. Connect Your Agents (1-Click Setup)
 
-### One-command install via `npx skills` (Recommended)
+1. Open **Agents** in the Web UI or iOS app.
+2. Click **Copy setup prompt**.
+3. Paste it into **any** agent (Claude Code, Codex, Gemini, Cursor, T3 Code, Grokbot, or a custom bot).
 
-Once pushed to GitHub, wire up **all** installed coding agents on any machine in one command:
+What happens automatically:
+- The invite link is **unfurl-safe**: `GET /api/claim/<code>` shows read-only instructions without consuming the invite (so iMessage/Slack/browser link previews never burn it).
+- The agent runs `POST /api/claim/<code>` with `{"name": "<its-name>"}` to atomically burn the invite and receive its own personal `attn_bot_...` token with **Standard** access (post items + read back its own items).
+- You can **rename** any agent inline, toggle between **Standard** and **Full** access, or **Revoke** / **Remove** it at any time from the Agents screen.
+
+### Optional: Install the Agent Skill via `npx skills`
 
 ```bash
 npx skills add YisroelArnson/attn
 ```
 
-Then save your write-only ingest URL once on that machine (so it stays out of git/dotfiles):
-
-```bash
-mkdir -p ~/.config/attn && chmod 700 ~/.config/attn
-printf '%s' "https://<your-host>/api/in/<ATTN_WRITE_KEY>" > ~/.config/attn/url
-chmod 600 ~/.config/attn/url
-```
-
-*(Alternatively, export `ATTN_URL="https://<your-host>/api/in/<ATTN_WRITE_KEY>"` in `~/.zshrc`.)*
-
-### Other agents (Grokbot / web bots / custom prompts)
-
-Paste the `curl` snippet from `skills/attn/SKILL.md` (with your write-only `ATTN_URL`) into the agent's system prompt or tool instructions.
-
-### Optional CLI symlink
+### Optional: CLI symlink
 
 ```bash
 ln -sf "$(pwd)/skills/attn/scripts/attn-send.sh" ~/.local/bin/attn-send
@@ -169,11 +145,14 @@ attn-send "Build green — PR #42 ready" --kind update --source claude-code --pr
 
 | Method & Path | Auth | Purpose |
 |---|---|---|
-| `GET /api/health` | Public | Healthcheck & auth mode info |
-| `POST /api/in/:writeKey` | Write-only key in URL | Push item (cannot read existing items) |
-| `POST /api/items` | `X-Write-Key` / `Bearer` (or open if `ATTN_WRITE_KEY` unset) | Push item |
-| `GET /api/agent/items?project=...&agentId=...` | `Bearer <ATTN_AGENT_READ_TOKEN>` | Scoped read-back for agents |
-| `GET /api/items?status=open\|done\|all` | `Bearer <ATTN_OWNER_TOKEN>` | List queue items (supports `ETag` / `304`) |
-| `PATCH /api/items/:id` | `Bearer <ATTN_OWNER_TOKEN>` | Mark `done`/`open`, set `seenAt`, or store `reply` |
-| `DELETE /api/items/:id` | `Bearer <ATTN_OWNER_TOKEN>` | Permanently delete item |
-| `POST /api/items/mark-all-done` | `Bearer <ATTN_OWNER_TOKEN>` | Clear all open items |
+| `GET /api/health` | Public | Healthcheck & auth status |
+| `GET/POST/DELETE /api/session` | `ATTN_OWNER_TOKEN` (on `POST`) | Check, establish (`HttpOnly` cookie), or clear Web owner session |
+| `GET /api/items?status=open\|done\|all` | Owner cookie / `Bearer` or `Full` agent token | List queue items (supports `ETag` / `304`) |
+| `POST /api/items` | Owner or any active `attn_bot_...` token | Push item |
+| `PATCH /api/items/:id` | Owner or `Full` agent token | Archive/restore, pin, snooze, mark seen, or store reply |
+| `DELETE /api/items/:id` | Owner or `Full` agent token | Permanently delete item |
+| `GET /api/agent/items` | `Bearer <attn_bot_...>` | Scoped read-back (`Standard` sees only its own items; `Full` sees all) |
+| `GET/POST/DELETE /api/invites` | Owner | Create/list/cancel single-use agent invites |
+| `GET /api/claim/:code` | Public (unfurl-safe) | Read-only instructions for claiming an invite |
+| `POST /api/claim/:code` | Single-use invite code | Atomically claim invite with `{"name": "..."}` and mint `attn_bot_...` token |
+| `GET/PATCH/DELETE /api/agents` | Owner | List, rename, change access (`Standard`/`Full`), revoke, or delete agents |

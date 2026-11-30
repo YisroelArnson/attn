@@ -4,167 +4,169 @@ import { createAttnApp } from "./app.js";
 import { MemoryQueueStore } from "./store-memory.js";
 
 describe("attn core API", () => {
-  it("allows write-only ingest via /api/in/:writeKey while blocking unauthenticated reads", async () => {
+  it("fails closed with 503 when ATTN_OWNER_TOKEN is unset and allowOpenLocal is false", async () => {
     const store = new MemoryQueueStore();
-    const app = createAttnApp({
-      store,
-      auth: {
-        ownerToken: "owner-secret",
-        writeKey: "write-secret",
-        agentReadToken: "agent-secret",
-      },
-    });
+    const app = createAttnApp({ store, auth: {} });
 
-    // Unauthenticated read must fail
-    const unauthRead = await app.request("/api/items");
-    assert.equal(unauthRead.status, 401);
+    const health = await app.request("/api/health");
+    assert.equal(health.status, 200);
+    const healthBody = (await health.json()) as { auth: { configured: boolean } };
+    assert.equal(healthBody.auth.configured, false);
 
-    // Wrong write key must fail
-    const badWrite = await app.request("/api/in/wrong-key", {
+    const read = await app.request("/api/items");
+    assert.equal(read.status, 503);
+
+    const write = await app.request("/api/items", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: "hello" }),
+      body: JSON.stringify({ text: "blocked" }),
     });
-    assert.equal(badWrite.status, 401);
+    assert.equal(write.status, 503);
 
-    // Valid write-only ingest succeeds
-    const goodWrite = await app.request("/api/in/write-secret", {
+    const invite = await app.request("/api/invites", { method: "POST" });
+    assert.equal(invite.status, 503);
+
+    // Legacy static write-key route is retired
+    const legacy = await app.request("/api/in/anything", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        text: "Auth refactor complete — ready for review",
-        context: "Moved refresh token flow into AuthService.\nAll 14 tests green.",
-        kind: "update",
-        source: "claude-code",
-        project: "billing-api",
-        url: "t3-thread://v2/env1/abc123",
-        agentId: "sess-1",
-      }),
+      body: JSON.stringify({ text: "legacy" }),
     });
-    assert.equal(goodWrite.status, 201);
-    const created = (await goodWrite.json()) as { ok: boolean; id: string; item: { text: string; url: string } };
-    assert.equal(created.ok, true);
-    assert.equal(created.item.url, "t3code://threads/env1/abc123");
-
-    // Write key cannot read owner endpoint
-    const writeKeyRead = await app.request("/api/items", {
-      headers: { Authorization: "Bearer write-secret" },
-    });
-    assert.equal(writeKeyRead.status, 401);
-
-    // Owner token reads list and supports ETag 304
-    const ownerList = await app.request("/api/items", {
-      headers: { Authorization: "Bearer owner-secret" },
-    });
-    assert.equal(ownerList.status, 200);
-    const etag = ownerList.headers.get("ETag");
-    assert.ok(etag);
-    const listBody = (await ownerList.json()) as { items: Array<{ id: string }> };
-    assert.equal(listBody.items.length, 1);
-
-    const notModified = await app.request("/api/items", {
-      headers: {
-        Authorization: "Bearer owner-secret",
-        "If-None-Match": etag,
-      },
-    });
-    assert.equal(notModified.status, 304);
-
-    // Scoped agent read requires project or agentId filter
-    const unscopedAgent = await app.request("/api/agent/items", {
-      headers: { Authorization: "Bearer agent-secret" },
-    });
-    assert.equal(unscopedAgent.status, 400);
-
-    const scopedAgent = await app.request("/api/agent/items?project=billing-api", {
-      headers: { Authorization: "Bearer agent-secret" },
-    });
-    assert.equal(scopedAgent.status, 200);
-    const scopedBody = (await scopedAgent.json()) as { items: Array<{ id: string }> };
-    assert.equal(scopedBody.items.length, 1);
-
-    const otherProject = await app.request("/api/agent/items?project=other", {
-      headers: { Authorization: "Bearer agent-secret" },
-    });
-    assert.equal(otherProject.status, 200);
-    const otherBody = (await otherProject.json()) as { items: Array<{ id: string }> };
-    assert.equal(otherBody.items.length, 0);
-
-    // Owner can mark item done
-    const patch = await app.request(`/api/items/${created.id}`, {
-      method: "PATCH",
-      headers: {
-        Authorization: "Bearer owner-secret",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ status: "done" }),
-    });
-    assert.equal(patch.status, 200);
-
-    const openAfter = await app.request("/api/items?status=open", {
-      headers: { Authorization: "Bearer owner-secret" },
-    });
-    const openAfterBody = (await openAfter.json()) as { items: Array<{ id: string }> };
-    assert.equal(openAfterBody.items.length, 0);
+    assert.equal(legacy.status, 404);
   });
 
-  it("allows open write-only ingest when writeKey is not set, and blocks dangerous URL schemes", async () => {
+  it("supports HttpOnly session cookie login, ETag 304, URL normalization, and rejects bad URL schemes", async () => {
     const store = new MemoryQueueStore();
     const app = createAttnApp({
       store,
-      auth: { ownerToken: "owner-only" },
+      auth: { ownerToken: "owner-secret" },
     });
 
-    const jsUrl = await app.request("/api/items", {
+    // Unauthenticated read fails with 401
+    const unauth = await app.request("https://attn.example/api/items");
+    assert.equal(unauth.status, 401);
+
+    // Bad owner token fails
+    const badLogin = await app.request("https://attn.example/api/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: "wrong" }),
+    });
+    assert.equal(badLogin.status, 401);
+
+    // Valid owner token sets HttpOnly; SameSite=Strict; Secure cookie
+    const login = await app.request("https://attn.example/api/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: "owner-secret" }),
+    });
+    assert.equal(login.status, 200);
+    const setCookie = login.headers.get("Set-Cookie") ?? "";
+    assert.ok(setCookie.includes("attn_session="));
+    assert.ok(setCookie.includes("HttpOnly"));
+    assert.ok(setCookie.includes("SameSite=Strict"));
+    assert.ok(setCookie.includes("Secure"));
+
+    const cookiePair = setCookie.split(";")[0]!;
+
+    // Session status check reports authenticated via cookie
+    const sessionCheck = await app.request("https://attn.example/api/session", {
+      headers: { Cookie: cookiePair },
+    });
+    const sessionBody = (await sessionCheck.json()) as { authenticated: boolean; mode: string };
+    assert.equal(sessionBody.authenticated, true);
+    assert.equal(sessionBody.mode, "cookie");
+
+    // Cookie authorizes posting + blocks javascript: URL
+    const jsUrl = await app.request("https://attn.example/api/items", {
+      method: "POST",
+      headers: { Cookie: cookiePair, "Content-Type": "application/json" },
       body: JSON.stringify({ text: "bad link", url: "javascript:alert(1)" }),
     });
     assert.equal(jsUrl.status, 400);
 
-    const ok = await app.request("/api/items", {
+    // Normalizes t3-thread://v2 -> t3code://threads/
+    const createdRes = await app.request("https://attn.example/api/items", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: "Should I merge PR #42?", kind: "question" }),
+      headers: { Cookie: cookiePair, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: "Auth refactor done",
+        url: "t3-thread://v2/env1/abc123",
+      }),
     });
-    assert.equal(ok.status, 201);
+    assert.equal(createdRes.status, 201);
+    const created = (await createdRes.json()) as { item: { id: string; url: string } };
+    assert.equal(created.item.url, "t3code://threads/env1/abc123");
+
+    // Cookie authorizes listing with ETag 304
+    const list1 = await app.request("https://attn.example/api/items", {
+      headers: { Cookie: cookiePair },
+    });
+    assert.equal(list1.status, 200);
+    const etag = list1.headers.get("ETag");
+    assert.ok(etag);
+
+    const list2 = await app.request("https://attn.example/api/items", {
+      headers: { Cookie: cookiePair, "If-None-Match": etag },
+    });
+    assert.equal(list2.status, 304);
+
+    // Sign out clears cookie
+    const logout = await app.request("https://attn.example/api/session", { method: "DELETE" });
+    assert.equal(logout.status, 200);
+    assert.ok((logout.headers.get("Set-Cookie") ?? "").includes("Max-Age=0"));
   });
 
-  it("supports one-time invite links, live permission changes, and bot revocation", async () => {
+  it("splits safe GET preview from atomic POST self-named claim, enforces Standard vs Full roles, and revokes cleanly", async () => {
     const store = new MemoryQueueStore();
     const app = createAttnApp({
       store,
-      auth: { ownerToken: "owner-secret", writeKey: "static-write" },
+      auth: { ownerToken: "owner-secret" },
     });
 
-    // Seed an item from another agent first
-    await app.request("/api/in/static-write", {
+    // Owner seeds an item from another source
+    await app.request("http://attn.local/api/items", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: "Other agent item", source: "codex" }),
+      headers: { Authorization: "Bearer owner-secret", "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Other project update", source: "codex" }),
     });
 
-    // 1. Owner creates a one-time invite for grokbot with write-only permission
+    // 1. Owner creates a zero-input invite (no name, defaults to Standard = read_own)
     const invRes = await app.request("http://attn.local/api/invites", {
       method: "POST",
-      headers: {
-        Authorization: "Bearer owner-secret",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ name: "grokbot", role: "write", project: "research" }),
+      headers: { Authorization: "Bearer owner-secret" },
     });
     assert.equal(invRes.status, 201);
     const invBody = (await invRes.json()) as {
+      invite: { id: string; role: string; name: string };
       claimUrl: string;
-      botPrompt: string;
-      localAgentPrompt: string;
+      setupPrompt: string;
     };
+    assert.equal(invBody.invite.role, "read_own");
     assert.ok(invBody.claimUrl.includes("/api/claim/"));
-    assert.ok(invBody.localAgentPrompt.includes("npx -y skills add YisroelArnson/attn"));
+    assert.ok(invBody.setupPrompt.includes("POST"));
 
-    // 2. Bot claims the invite (JSON format)
     const claimPath = new URL(invBody.claimUrl).pathname;
-    const claimRes = await app.request(`http://attn.local${claimPath}?format=json`);
+
+    // 2. Link previewers hitting GET multiple times NEVER burn the invite or receive a token
+    const preview1 = await app.request(`http://attn.local${claimPath}`);
+    assert.equal(preview1.status, 200);
+    const previewText = await preview1.text();
+    assert.ok(!/attn_bot_[0-9a-f]{16,}/.test(previewText));
+    assert.ok(previewText.includes("POST"));
+
+    const preview2 = await app.request(`http://attn.local${claimPath}?format=json`);
+    assert.equal(preview2.status, 200);
+    const previewJson = (await preview2.json()) as { claimed: boolean; token?: string };
+    assert.equal(previewJson.claimed, false);
+    assert.equal(previewJson.token, undefined);
+
+    // 3. Agent claims via POST with its own chosen name
+    const claimRes = await app.request(`http://attn.local${claimPath}?format=json`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "claude-code on MacBook" }),
+    });
     assert.equal(claimRes.status, 200);
     const claimed = (await claimRes.json()) as {
       token: string;
@@ -172,46 +174,26 @@ describe("attn core API", () => {
       instructions: string;
     };
     assert.ok(claimed.token.startsWith("attn_bot_"));
-    assert.equal(claimed.agent.name, "grokbot");
-    assert.equal(claimed.agent.role, "write");
+    assert.equal(claimed.agent.name, "claude-code on MacBook");
+    assert.equal(claimed.agent.role, "read_own");
     assert.ok(claimed.instructions.includes(claimed.token));
 
-    // 3. Second claim must fail (410 Gone — burned!)
-    const secondClaim = await app.request(`http://attn.local${claimPath}`);
-    assert.equal(secondClaim.status, 410);
+    // 4. Subsequent GET and POST both return 410 Gone (burned!)
+    assert.equal((await app.request(`http://attn.local${claimPath}`)).status, 410);
+    assert.equal((await app.request(`http://attn.local${claimPath}`, { method: "POST" })).status, 410);
 
-    // 4. Write-only bot can POST, cannot READ
-    const postItem = await app.request("/api/items", {
+    // 5. Standard (read_own) agent posts an item and sees ONLY its own item (not codex's)
+    const postRes = await app.request("http://attn.local/api/items", {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${claimed.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ text: "Grokbot report ready" }),
+      headers: { Authorization: `Bearer ${claimed.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "PR #99 ready" }),
     });
-    assert.equal(postItem.status, 201);
-    const posted = (await postItem.json()) as { item: { id: string; agentId: string; source: string; project: string } };
+    assert.equal(postRes.status, 201);
+    const posted = (await postRes.json()) as { item: { id: string; agentId: string; source: string } };
     assert.equal(posted.item.agentId, claimed.agent.id);
-    assert.equal(posted.item.source, "grokbot");
-    assert.equal(posted.item.project, "research");
+    assert.equal(posted.item.source, "claude-code on MacBook");
 
-    const blockedRead = await app.request("/api/agent/items", {
-      headers: { Authorization: `Bearer ${claimed.token}` },
-    });
-    assert.equal(blockedRead.status, 403);
-
-    // 5. Owner upgrades grokbot live to read_own
-    const upgradeOwn = await app.request(`/api/agents/${claimed.agent.id}`, {
-      method: "PATCH",
-      headers: {
-        Authorization: "Bearer owner-secret",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ role: "read_own" }),
-    });
-    assert.equal(upgradeOwn.status, 200);
-
-    const readOwn = await app.request("/api/agent/items", {
+    const readOwn = await app.request("http://attn.local/api/items", {
       headers: { Authorization: `Bearer ${claimed.token}` },
     });
     assert.equal(readOwn.status, 200);
@@ -219,50 +201,63 @@ describe("attn core API", () => {
     assert.equal(ownItems.items.length, 1);
     assert.equal(ownItems.items[0]!.id, posted.item.id);
 
-    // 6. Owner upgrades grokbot to read_all (sees both items, still cannot PATCH done)
-    await app.request(`/api/agents/${claimed.agent.id}`, {
+    // Standard agent cannot archive items
+    const blockedArchive = await app.request(`http://attn.local/api/items/${posted.item.id}`, {
       method: "PATCH",
-      headers: {
-        Authorization: "Bearer owner-secret",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ role: "read_all" }),
+      headers: { Authorization: `Bearer ${claimed.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "done" }),
     });
-    const readAll = await app.request("/api/items", {
+    assert.equal(blockedArchive.status, 403);
+
+    // 6. Owner renames agent and upgrades to Full (admin)
+    const upgradeRes = await app.request(`http://attn.local/api/agents/${claimed.agent.id}`, {
+      method: "PATCH",
+      headers: { Authorization: "Bearer owner-secret", "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "MacBook Claude", role: "admin" }),
+    });
+    assert.equal(upgradeRes.status, 200);
+    const upgraded = (await upgradeRes.json()) as { agent: { name: string; role: string } };
+    assert.equal(upgraded.agent.name, "MacBook Claude");
+    assert.equal(upgraded.agent.role, "admin");
+
+    // Full agent can read all items and archive, but still cannot create invites or delete items
+    const readAll = await app.request("http://attn.local/api/items", {
       headers: { Authorization: `Bearer ${claimed.token}` },
     });
-    assert.equal(readAll.status, 200);
     const allItems = (await readAll.json()) as { items: Array<{ id: string }> };
     assert.equal(allItems.items.length, 2);
 
-    const forbiddenPatch = await app.request(`/api/items/${posted.item.id}`, {
+    const archiveOk = await app.request(`http://attn.local/api/items/${posted.item.id}`, {
       method: "PATCH",
-      headers: {
-        Authorization: `Bearer ${claimed.token}`,
-        "Content-Type": "application/json",
-      },
+      headers: { Authorization: `Bearer ${claimed.token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ status: "done" }),
     });
-    assert.equal(forbiddenPatch.status, 403);
+    assert.equal(archiveOk.status, 200);
 
-    // 7. Owner revokes grokbot — immediately blocked (403)
-    const revoke = await app.request(`/api/agents/${claimed.agent.id}`, {
+    const noInvites = await app.request("http://attn.local/api/invites", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${claimed.token}` },
+    });
+    assert.equal(noInvites.status, 401);
+
+    const noDelete = await app.request(`http://attn.local/api/items/${posted.item.id}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${claimed.token}` },
+    });
+    assert.equal(noDelete.status, 401);
+
+    // 7. Owner revokes agent -> immediate 403
+    const revokeRes = await app.request(`http://attn.local/api/agents/${claimed.agent.id}`, {
       method: "PATCH",
-      headers: {
-        Authorization: "Bearer owner-secret",
-        "Content-Type": "application/json",
-      },
+      headers: { Authorization: "Bearer owner-secret", "Content-Type": "application/json" },
       body: JSON.stringify({ revoked: true }),
     });
-    assert.equal(revoke.status, 200);
+    assert.equal(revokeRes.status, 200);
 
-    const revokedPost = await app.request("/api/items", {
+    const revokedPost = await app.request("http://attn.local/api/items", {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${claimed.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ text: "Should fail" }),
+      headers: { Authorization: `Bearer ${claimed.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Blocked" }),
     });
     assert.equal(revokedPost.status, 403);
   });
