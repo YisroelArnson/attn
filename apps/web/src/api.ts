@@ -159,11 +159,11 @@ export async function sendTestItem(config: ConnectionConfig, text: string, conte
     headers: authHeaders(config, { "Content-Type": "application/json" }),
     body: JSON.stringify({
       text,
-      context,
+      context: context || null,
       kind: "update",
-      source: "attn-web",
-      project: "test",
-      url: window.location.origin,
+      source: context ? "attn-web" : "you",
+      project: context ? "test" : "Notes",
+      url: context ? window.location.origin : null,
     }),
   });
   if (res.status === 401) throw new UnauthorizedError();

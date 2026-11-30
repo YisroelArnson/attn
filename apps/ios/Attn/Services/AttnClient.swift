@@ -46,6 +46,7 @@ final class AttnStore {
 
     var selectedStatus: AttnStatus = .open
     var items: [AttnItem] = []
+    var doneItems: [AttnItem] = []
     var agents: [AttnAgent] = []
     var invites: [AttnInvite] = []
     var isLoading = false
@@ -53,6 +54,7 @@ final class AttnStore {
     var undoCandidate: (item: AttnItem, previousStatus: AttnStatus)?
 
     private var etag: String?
+    private var doneEtag: String?
     private var undoTask: Task<Void, Never>?
 
     init() {
@@ -85,50 +87,76 @@ final class AttnStore {
     func refresh(force: Bool = false) async {
         guard isConfigured else {
             items = []
+            doneItems = []
             return
         }
         if force {
             etag = nil
+            doneEtag = nil
         }
-        if items.isEmpty {
+        if items.isEmpty && doneItems.isEmpty {
             isLoading = true
         }
         defer { isLoading = false }
 
         do {
-            guard let url = URL(string: "\(serverURL)/api/items?status=\(selectedStatus.rawValue)&limit=100") else {
-                throw AttnClientError.invalidURL
-            }
-            var request = URLRequest(url: url)
-            request.httpMethod = "GET"
-            request.timeoutInterval = 12
-            if !ownerToken.isEmpty {
-                request.setValue("Bearer \(ownerToken)", forHTTPHeaderField: "Authorization")
-            }
-            if let etag, !force {
-                request.setValue(etag, forHTTPHeaderField: "If-None-Match")
-            }
+            async let openFetch = fetchStatusList(.open, cachedEtag: force ? nil : etag)
+            async let doneFetch = fetchStatusList(.done, cachedEtag: force ? nil : doneEtag)
+            let (openRes, doneRes) = try await (openFetch, doneFetch)
 
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse else { return }
-
-            if http.statusCode == 304 {
-                errorMessage = nil
-                return
+            if let openRes {
+                self.items = openRes.items
+                self.etag = openRes.etag
             }
-            if http.statusCode == 401 {
-                throw AttnClientError.unauthorized
+            if let doneRes {
+                self.doneItems = doneRes.items
+                self.doneEtag = doneRes.etag
             }
-            guard (200...299).contains(http.statusCode) else {
-                throw AttnClientError.httpStatus(http.statusCode)
-            }
-
-            let decoded = try JSONDecoder().decode(ItemsResponse.self, from: data)
-            self.items = decoded.items
-            self.etag = http.value(forHTTPHeaderField: "ETag")
             self.errorMessage = nil
         } catch is CancellationError {
             // ignore task cancellation
+        } catch {
+            self.errorMessage = error.localizedDescription
+        }
+    }
+
+    private func fetchStatusList(_ status: AttnStatus, cachedEtag: String?) async throws -> (items: [AttnItem], etag: String?)? {
+        guard let url = URL(string: "\(serverURL)/api/items?status=\(status.rawValue)&limit=100") else {
+            throw AttnClientError.invalidURL
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 12
+        if !ownerToken.isEmpty {
+            request.setValue("Bearer \(ownerToken)", forHTTPHeaderField: "Authorization")
+        }
+        if let cachedEtag {
+            request.setValue(cachedEtag, forHTTPHeaderField: "If-None-Match")
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { return nil }
+        if http.statusCode == 304 { return nil }
+        if http.statusCode == 401 { throw AttnClientError.unauthorized }
+        guard (200...299).contains(http.statusCode) else {
+            throw AttnClientError.httpStatus(http.statusCode)
+        }
+        let decoded = try JSONDecoder().decode(ItemsResponse.self, from: data)
+        return (decoded.items, http.value(forHTTPHeaderField: "ETag"))
+    }
+
+    func addQuickNote(_ text: String) async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, isConfigured else { return }
+        do {
+            let payload: [String: Any] = [
+                "text": trimmed,
+                "kind": "update",
+                "source": "you",
+                "project": "Notes",
+            ]
+            let body = try JSONSerialization.data(withJSONObject: payload)
+            _ = try await authedRequest(path: "/api/items", method: "POST", body: body)
+            await refresh(force: true)
         } catch {
             self.errorMessage = error.localizedDescription
         }
@@ -148,8 +176,20 @@ final class AttnStore {
     func toggleStatus(_ item: AttnItem) {
         let nextStatus: AttnStatus = item.status == .open ? .done : .open
         let previousStatus = item.status
-        items.removeAll { $0.id == item.id }
+        var updated = item
+        updated.status = nextStatus
+
+        if nextStatus == .done {
+            items.removeAll { $0.id == item.id }
+            doneItems.removeAll { $0.id == item.id }
+            doneItems.insert(updated, at: 0)
+        } else {
+            doneItems.removeAll { $0.id == item.id }
+            items.removeAll { $0.id == item.id }
+            items.insert(updated, at: 0)
+        }
         etag = nil
+        doneEtag = nil
         scheduleUndo(item: item, previousStatus: previousStatus)
 
         Task {
@@ -180,7 +220,9 @@ final class AttnStore {
 
     func delete(_ item: AttnItem) {
         items.removeAll { $0.id == item.id }
+        doneItems.removeAll { $0.id == item.id }
         etag = nil
+        doneEtag = nil
 
         Task {
             do {

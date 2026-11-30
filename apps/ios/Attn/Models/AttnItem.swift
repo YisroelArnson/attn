@@ -69,6 +69,30 @@ struct AttnItem: Identifiable, Codable, Hashable, Sendable {
         return createdDate.formatted(.dateTime.month(.abbreviated).day())
     }
 
+    var shortDayLabel: String {
+        createdDate.formatted(.dateTime.month(.abbreviated).day())
+    }
+
+    var displaySender: String {
+        if let source, !source.isEmpty { return source }
+        if let project, !project.isEmpty { return project }
+        return "agent"
+    }
+
+    var contextSnippet: String? {
+        guard let context else { return nil }
+        let parts = context
+            .components(separatedBy: .newlines)
+            .map { line in
+                line
+                    .trimmingCharacters(in: .whitespaces)
+                    .replacingOccurrences(of: "^[•\\-*]\\s*", with: "", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespaces)
+            }
+            .filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     var metadataLine: String {
         [source, project, relativeTime]
             .compactMap { value in

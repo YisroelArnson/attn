@@ -3,50 +3,65 @@ import UIKit
 
 struct ItemRowView: View {
     let item: AttnItem
+    let dateLabel: String?
     let onTap: () -> Void
     let onOpenLink: () -> Void
     let onToggleDone: () -> Void
     let onDelete: () -> Void
 
+    private static let unreadPeriwinkle = Color(red: 0.482, green: 0.514, blue: 0.922)
+    private static let questionAmber = Color(red: 0.91, green: 0.569, blue: 0.227)
+
+    private var isUnread: Bool {
+        item.seenAt == nil && item.status == .open
+    }
+
     var body: some View {
         Button(action: onTap) {
-            HStack(alignment: .top, spacing: 12) {
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: 8, height: 8)
-                    .padding(.top, 6)
+            HStack(alignment: .top, spacing: 10) {
+                // Soft periwinkle/amber unread dot gutter
+                Group {
+                    if isUnread {
+                        Circle()
+                            .fill(item.kind == .question ? Self.questionAmber : Self.unreadPeriwinkle)
+                            .frame(width: 6.5, height: 6.5)
+                    } else {
+                        Color.clear.frame(width: 6.5, height: 6.5)
+                    }
+                }
+                .padding(.top, 6.5)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.text)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(3)
-                        .multilineTextAlignment(.leading)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(item.displaySender)
+                            .font(.subheadline.weight(isUnread ? .semibold : .medium))
+                            .foregroundStyle(isUnread ? .primary : .secondary)
+                            .lineLimit(1)
 
-                    HStack(spacing: 6) {
-                        if item.kind == .question {
-                            Text("Question")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.orange)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.orange.opacity(0.14), in: Capsule())
+                        Spacer(minLength: 4)
+
+                        if let dateLabel {
+                            Text(dateLabel)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                        } else {
+                            Text(item.relativeTime)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.quaternary)
                         }
+                    }
 
-                        Text(item.metadataLine)
-                            .font(.caption.monospacedDigit())
+                    Text(item.text)
+                        .font(.subheadline.weight(.regular))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    if let snippet = item.contextSnippet {
+                        Text(snippet)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
-                }
-
-                Spacer(minLength: 4)
-
-                if item.parsedURL != nil {
-                    Image(systemName: "arrow.up.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .padding(.top, 4)
                 }
             }
             .padding(.vertical, 6)
@@ -66,8 +81,8 @@ struct ItemRowView: View {
                 onToggleDone()
             } label: {
                 Label(
-                    item.status == .open ? "Mark Done" : "Reopen",
-                    systemImage: item.status == .open ? "checkmark.circle" : "arrow.uturn.backward.circle"
+                    item.status == .open ? "Archive" : "Restore",
+                    systemImage: item.status == .open ? "archivebox" : "arrow.uturn.backward"
                 )
             }
 
@@ -89,12 +104,5 @@ struct ItemRowView: View {
         } preview: {
             ContextPeekView(item: item)
         }
-    }
-
-    private var dotColor: Color {
-        if item.kind == .question {
-            return item.seenAt == nil ? .orange : .orange.opacity(0.45)
-        }
-        return item.seenAt == nil ? .secondary.opacity(0.6) : .secondary.opacity(0.22)
     }
 }

@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
-import { type AttnItem, formatRelativeTime } from "../api.js";
+import type { AttnItem } from "../api.js";
 
 interface QueueItemRowProps {
   item: AttnItem;
+  dateLabel: string | null;
   active: boolean;
   onFocusRow: () => void;
   onOpen: (item: AttnItem) => void;
@@ -12,8 +13,19 @@ interface QueueItemRowProps {
 
 const LONG_PRESS_MS = 380;
 
+function firstContextLine(context: string | null): string | null {
+  if (!context) return null;
+  const cleaned = context
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^[•\-*]\s*/, "").trim())
+    .filter(Boolean)
+    .join(" · ");
+  return cleaned || null;
+}
+
 export function QueueItemRow({
   item,
+  dateLabel,
   active,
   onFocusRow,
   onOpen,
@@ -24,6 +36,10 @@ export function QueueItemRow({
   const longPressedRef = useRef(false);
   const [pressing, setPressing] = useState(false);
 
+  const snippet = firstContextLine(item.context);
+  const sender = item.source || item.project || "agent";
+  const isUnread = !item.seenAt && item.status === "open";
+
   function cancelPress() {
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
@@ -33,7 +49,6 @@ export function QueueItemRow({
   }
 
   function handlePointerDown(e: React.PointerEvent) {
-    // Ignore clicks on inline action buttons
     if ((e.target as HTMLElement).closest("button")) return;
     if (e.button !== 0 && e.pointerType === "mouse") return;
     longPressedRef.current = false;
@@ -80,59 +95,45 @@ export function QueueItemRow({
       onClick={handleClick}
       onContextMenu={handleContextMenu}
     >
-      <div className="row-dot-wrap" aria-hidden="true">
-        <span
-          className="row-dot"
-          data-kind={item.kind}
-          data-seen={Boolean(item.seenAt)}
-        />
+      <div className="row-gutter" aria-hidden="true">
+        {dateLabel ? <span className="row-gutter-date">{dateLabel}</span> : null}
+        {isUnread ? <span className="unread-dot" data-kind={item.kind} /> : null}
       </div>
 
-      <div className="row-body">
-        <p className="row-text">{item.text}</p>
-        <div className="row-meta">
-          {item.kind === "question" ? <span className="kind-badge">Question</span> : null}
-          {item.source ? <span>{item.source}</span> : null}
-          {item.source && item.project ? <span className="meta-sep">·</span> : null}
-          {item.project ? <span>{item.project}</span> : null}
-          {(item.source || item.project) ? <span className="meta-sep">·</span> : null}
-          <span>{formatRelativeTime(item.createdAt)}</span>
-          {item.url ? (
-            <>
-              <span className="meta-sep">·</span>
-              <span>↗</span>
-            </>
-          ) : null}
-        </div>
+      <div className="row-sender" data-seen={!isUnread}>
+        {sender}
       </div>
 
-      <div className="row-actions">
-        {item.context ? (
-          <button
-            type="button"
-            className="row-action-btn"
-            title="Peek context (Space or long-press)"
-            aria-label="Peek context"
-            onClick={(e) => {
-              e.stopPropagation();
-              onPeek(item);
-            }}
-          >
-            ⋯
-          </button>
-        ) : null}
+      <div className="row-content">
+        <span className="row-headline" data-no-snippet={!snippet}>
+          {item.text}
+        </span>
+        {snippet ? <span className="row-snippet">{snippet}</span> : null}
+      </div>
+
+      <div className="row-hover-actions">
         <button
           type="button"
-          className="row-action-btn"
-          data-variant="done"
-          title={item.status === "open" ? "Mark done (E)" : "Reopen (E)"}
-          aria-label={item.status === "open" ? "Mark done" : "Reopen"}
+          className="hover-action-btn"
+          title="Peek context (Space)"
+          onClick={(e) => {
+            e.stopPropagation();
+            onPeek(item);
+          }}
+        >
+          <span>Peek</span>
+        </button>
+        <button
+          type="button"
+          className="hover-action-btn"
+          title={item.status === "open" ? "Archive (E)" : "Restore (E)"}
           onClick={(e) => {
             e.stopPropagation();
             onToggleDone(item);
           }}
         >
-          {item.status === "open" ? "✓" : "↺"}
+          <span>{item.status === "open" ? "Archive" : "Restore"}</span>
+          <span className="shortcut-hint">E</span>
         </button>
       </div>
     </li>
