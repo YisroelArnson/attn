@@ -15,7 +15,7 @@ struct AgentsView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            List {
                 if let formError {
                     Section {
                         Text(formError)
@@ -24,20 +24,46 @@ struct AgentsView: View {
                     }
                 }
 
+                // 1. Add an Agent
                 Section {
-                    TextField("Bot name (e.g. grokbot, claude-mac)", text: $name)
+                    TextField("Name (e.g. grokbot, claude-mac)", text: $name)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-
-                    Picker("Permission", selection: $role) {
-                        ForEach(AgentRole.allCases) { r in
-                            Text(r.label).tag(r)
-                        }
-                    }
 
                     TextField("Default project (optional)", text: $project)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                } header: {
+                    Text("Add an Agent")
+                }
+
+                // 2. Permission Level (clear selectable rows with plain-English hints)
+                Section {
+                    ForEach(AgentRole.allCases) { option in
+                        Button {
+                            role = option
+                        } label: {
+                            HStack(alignment: .center, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(option.label)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                    Text(option.hint)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if role == option {
+                                    Image(systemName: "checkmark")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
 
                     Button {
                         Task { await submitInvite() }
@@ -47,60 +73,86 @@ struct AgentsView: View {
                             if isCreating {
                                 ProgressView()
                             } else {
-                                Label("Create One-Time Invite Link", systemImage: "link.badge.plus")
-                                    .fontWeight(.semibold)
+                                Text("Create One-Time Invite Link")
+                                    .font(.subheadline.weight(.semibold))
                             }
                             Spacer()
                         }
+                        .padding(.vertical, 4)
                     }
                     .disabled(isCreating || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 } header: {
-                    Text("New Bot Invite")
-                } footer: {
-                    Text(role.hint)
+                    Text("Permission Level")
                 }
 
+                // 3. Ready Invite Card
                 if let created = createdInvite {
                     Section {
-                        Text(created.claimUrl)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Single-use · expires in 15m")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            Text(created.claimUrl)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                        .padding(.vertical, 4)
 
                         Button {
                             copy(created.botPrompt, label: "bot")
                         } label: {
-                            Label(
-                                copiedLabel == "bot" ? "Copied Bot Prompt!" : "Copy Bot Prompt (Grokbot / Web)",
-                                systemImage: copiedLabel == "bot" ? "checkmark.circle.fill" : "doc.on.doc"
-                            )
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(copiedLabel == "bot" ? "Copied Bot Prompt" : "Copy Bot Prompt")
+                                        .font(.subheadline.weight(.medium))
+                                    Text("For Grokbot, Claude Web, or remote bots")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: copiedLabel == "bot" ? "checkmark" : "doc.on.doc")
+                                    .foregroundStyle(.secondary)
+                            }
                         }
+                        .foregroundStyle(.primary)
 
                         Button {
                             copy(created.localAgentPrompt, label: "local")
                         } label: {
-                            Label(
-                                copiedLabel == "local" ? "Copied Local Setup Prompt!" : "Copy Local Agent Prompt (Claude / Codex)",
-                                systemImage: copiedLabel == "local" ? "checkmark.circle.fill" : "terminal"
-                            )
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(copiedLabel == "local" ? "Copied Local Setup Prompt" : "Copy Local Setup Prompt")
+                                        .font(.subheadline.weight(.medium))
+                                    Text("For Claude Code, Codex, Gemini, or Cursor")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: copiedLabel == "local" ? "checkmark" : "terminal")
+                                    .foregroundStyle(.secondary)
+                            }
                         }
+                        .foregroundStyle(.primary)
 
                         ShareLink(item: created.botPrompt) {
                             Label("Share Invite Prompt…", systemImage: "square.and.arrow.up")
+                                .font(.subheadline)
                         }
                     } header: {
-                        Text("Ready for \(created.invite.name) (Single-Use · 15m)")
+                        Text("Invite Ready for \(created.invite.name)")
                     }
                 }
 
+                // 4. Pending Invites
                 if !store.invites.isEmpty {
                     Section("Pending Invites") {
                         ForEach(store.invites) { inv in
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(inv.name)
-                                        .font(.body.weight(.medium))
-                                    Text("\(inv.role.label) · expires in \(inv.minutesRemaining)m")
+                                        .font(.subheadline.weight(.medium))
+                                    Text("\(inv.role.label) · \(inv.minutesRemaining)m left")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -108,44 +160,41 @@ struct AgentsView: View {
                                 Button("Cancel", role: .destructive) {
                                     Task { await store.cancelInvite(inv) }
                                 }
-                                .font(.caption.weight(.semibold))
+                                .font(.caption.weight(.medium))
                                 .buttonStyle(.borderless)
                             }
                         }
                     }
                 }
 
-                Section("Connected Bots (\(store.agents.count))") {
+                // 5. Connected Agents
+                Section("Connected Agents (\(store.agents.count))") {
                     if store.agents.isEmpty {
-                        Text("No bots connected yet.")
+                        Text("No agents connected yet.")
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(store.agents) { agent in
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    Text(agent.name)
-                                        .font(.body.weight(.semibold))
-                                        .strikethrough(agent.isRevoked)
-                                        .foregroundStyle(agent.isRevoked ? .secondary : .primary)
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(alignment: .firstTextBaseline) {
+                                    HStack(spacing: 7) {
+                                        Circle()
+                                            .fill(agent.isRevoked ? Color.red : Color.green)
+                                            .frame(width: 7, height: 7)
+                                        Text(agent.name)
+                                            .font(.subheadline.weight(.semibold))
+                                            .strikethrough(agent.isRevoked)
+                                            .foregroundStyle(agent.isRevoked ? .secondary : .primary)
+                                    }
 
                                     Spacer()
 
-                                    Text(agent.isRevoked ? "Revoked" : "Active")
-                                        .font(.caption2.weight(.semibold))
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(
-                                            (agent.isRevoked ? Color.red : Color.green).opacity(0.15),
-                                            in: Capsule()
-                                        )
-                                        .foregroundStyle(agent.isRevoked ? .red : .green)
+                                    Text(agent.isRevoked ? "Revoked" : agent.lastActiveLabel)
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.secondary)
                                 }
 
-                                Text("\(agent.tokenPrefix)… · \(agent.lastActiveLabel)")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-
-                                HStack(spacing: 12) {
+                                HStack(spacing: 14) {
                                     Menu {
                                         ForEach(AgentRole.allCases) { r in
                                             Button {
@@ -159,8 +208,16 @@ struct AgentsView: View {
                                             }
                                         }
                                     } label: {
-                                        Label(agent.role.label, systemImage: "slider.horizontal.3")
-                                            .font(.caption.weight(.medium))
+                                        HStack(spacing: 4) {
+                                            Text(agent.role.label)
+                                            Image(systemName: "chevron.up.chevron.down")
+                                                .font(.caption2)
+                                        }
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color(.secondarySystemFill), in: RoundedRectangle(cornerRadius: 7))
                                     }
                                     .disabled(agent.isRevoked)
 
@@ -169,16 +226,14 @@ struct AgentsView: View {
                                     Button(agent.isRevoked ? "Restore" : "Revoke") {
                                         Task { await store.updateAgent(agent, revoked: !agent.isRevoked) }
                                     }
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(agent.isRevoked ? Color.accentColor : Color.orange)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(agent.isRevoked ? Color.primary : Color.orange)
                                     .buttonStyle(.borderless)
 
-                                    Button(role: .destructive) {
+                                    Button("Remove", role: .destructive) {
                                         Task { await store.deleteAgent(agent) }
-                                    } label: {
-                                        Image(systemName: "trash")
-                                            .font(.caption)
                                     }
+                                    .font(.caption.weight(.medium))
                                     .buttonStyle(.borderless)
                                 }
                             }
@@ -187,11 +242,13 @@ struct AgentsView: View {
                     }
                 }
             }
-            .navigationTitle("Bots & Invites")
+            .listStyle(.insetGrouped)
+            .navigationTitle("Agents")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
+                        .fontWeight(.medium)
                 }
             }
             .refreshable {

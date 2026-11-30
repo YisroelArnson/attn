@@ -51,7 +51,7 @@ final class AttnStore {
     var invites: [AttnInvite] = []
     var isLoading = false
     var errorMessage: String?
-    var undoCandidate: (item: AttnItem, previousStatus: AttnStatus)?
+    var undoCandidate: (label: String, item: AttnItem, previousStatus: AttnStatus, previousSnoozedUntil: Double?)?
 
     private var etag: String?
     private var doneEtag: String?
@@ -176,8 +176,10 @@ final class AttnStore {
     func toggleStatus(_ item: AttnItem) {
         let nextStatus: AttnStatus = item.status == .open ? .done : .open
         let previousStatus = item.status
+        let previousSnooze = item.snoozedUntil
         var updated = item
         updated.status = nextStatus
+        updated.snoozedUntil = nil
 
         if nextStatus == .done {
             items.removeAll { $0.id == item.id }
@@ -190,11 +192,56 @@ final class AttnStore {
         }
         etag = nil
         doneEtag = nil
-        scheduleUndo(item: item, previousStatus: previousStatus)
+        scheduleUndo(
+            label: nextStatus == .done ? "Archived" : "Restored",
+            item: item,
+            previousStatus: previousStatus,
+            previousSnoozedUntil: previousSnooze
+        )
 
         Task {
             do {
-                try await sendPatch(id: item.id, body: ["status": nextStatus.rawValue])
+                try await sendPatch(id: item.id, body: ["status": nextStatus.rawValue, "snoozedUntil": NSNull()])
+            } catch {
+                self.errorMessage = error.localizedDescription
+                await refresh(force: true)
+            }
+        }
+    }
+
+    func snooze(_ item: AttnItem, minutes: Int?) {
+        let previousSnooze = item.snoozedUntil
+        let nextUntil: Double? = minutes.map { Date().timeIntervalSince1970 * 1000.0 + Double($0) * 60_000.0 }
+
+        if let idx = items.firstIndex(where: { $0.id == item.id }) {
+            items[idx].snoozedUntil = nextUntil
+        }
+        etag = nil
+
+        let label: String
+        if let minutes {
+            if minutes >= 60 * 24 {
+                label = "Snoozed for 24h"
+            } else if minutes >= 60 {
+                label = "Snoozed for \(minutes / 60)h"
+            } else {
+                label = "Snoozed for \(minutes)m"
+            }
+        } else {
+            label = "Unsnoozed"
+        }
+
+        scheduleUndo(
+            label: label,
+            item: item,
+            previousStatus: item.status,
+            previousSnoozedUntil: previousSnooze
+        )
+
+        Task {
+            do {
+                let value: Any = nextUntil ?? NSNull()
+                try await sendPatch(id: item.id, body: ["snoozedUntil": value])
             } catch {
                 self.errorMessage = error.localizedDescription
                 await refresh(force: true)
@@ -207,10 +254,18 @@ final class AttnStore {
         undoCandidate = nil
         undoTask?.cancel()
         etag = nil
+        doneEtag = nil
 
         Task {
             do {
-                try await sendPatch(id: candidate.item.id, body: ["status": candidate.previousStatus.rawValue])
+                let snoozeVal: Any = candidate.previousSnoozedUntil ?? NSNull()
+                try await sendPatch(
+                    id: candidate.item.id,
+                    body: [
+                        "status": candidate.previousStatus.rawValue,
+                        "snoozedUntil": snoozeVal,
+                    ]
+                )
                 await refresh(force: true)
             } catch {
                 self.errorMessage = error.localizedDescription
@@ -243,9 +298,9 @@ final class AttnStore {
         }
     }
 
-    private func scheduleUndo(item: AttnItem, previousStatus: AttnStatus) {
+    private func scheduleUndo(label: String, item: AttnItem, previousStatus: AttnStatus, previousSnoozedUntil: Double?) {
         undoTask?.cancel()
-        undoCandidate = (item, previousStatus)
+        undoCandidate = (label, item, previousStatus, previousSnoozedUntil)
         undoTask = Task {
             try? await Task.sleep(for: .seconds(4.5))
             if !Task.isCancelled {

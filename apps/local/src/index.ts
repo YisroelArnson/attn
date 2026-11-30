@@ -99,6 +99,7 @@ async function maybeSeed() {
       status: "open",
       reply: null,
       seenAt: null,
+      snoozedUntil: null,
       createdAt: s.createdAt,
       updatedAt: s.createdAt,
     });

@@ -35,8 +35,8 @@ export class D1QueueStore implements QueueStore {
     await this.db
       .prepare(
         `INSERT INTO attn_items (
-          id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, snoozed_until, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         item.id,
@@ -50,6 +50,7 @@ export class D1QueueStore implements QueueStore {
         item.status,
         item.reply,
         item.seenAt,
+        item.snoozedUntil,
         item.createdAt,
         item.updatedAt
       )
@@ -60,7 +61,7 @@ export class D1QueueStore implements QueueStore {
   async get(id: string): Promise<AttnItem | null> {
     const row = await this.db
       .prepare(
-        `SELECT id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, created_at, updated_at
+        `SELECT id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, snoozed_until, created_at, updated_at
          FROM attn_items WHERE id = ?`
       )
       .bind(id)
@@ -85,6 +86,10 @@ export class D1QueueStore implements QueueStore {
     if (patch.seenAt !== undefined) {
       sets.push("seen_at = ?");
       params.push(patch.seenAt);
+    }
+    if (patch.snoozedUntil !== undefined) {
+      sets.push("snoozed_until = ?");
+      params.push(patch.snoozedUntil);
     }
     if (patch.reply !== undefined) {
       sets.push("reply = ?");

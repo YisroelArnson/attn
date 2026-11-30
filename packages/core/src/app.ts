@@ -245,6 +245,7 @@ export function createAttnApp(options: CreateAttnAppOptions) {
       status: "open",
       reply: null,
       seenAt: null,
+      snoozedUntil: null,
       createdAt: ts,
       updatedAt: ts,
     };

@@ -24,14 +24,19 @@ export class NodeSqliteQueueStore implements QueueStore {
     this.db = new DatabaseSync(filename);
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec(SQLITE_SCHEMA_SQL);
+    try {
+      this.db.exec("ALTER TABLE attn_items ADD COLUMN snoozed_until INTEGER;");
+    } catch {
+      // column already exists
+    }
   }
 
   async create(item: AttnItem): Promise<AttnItem> {
     this.db
       .prepare(
         `INSERT INTO attn_items (
-          id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, snoozed_until, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         item.id,
@@ -45,6 +50,7 @@ export class NodeSqliteQueueStore implements QueueStore {
         item.status,
         item.reply,
         item.seenAt,
+        item.snoozedUntil,
         item.createdAt,
         item.updatedAt
       );
@@ -54,7 +60,7 @@ export class NodeSqliteQueueStore implements QueueStore {
   async get(id: string): Promise<AttnItem | null> {
     const row = this.db
       .prepare(
-        `SELECT id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, created_at, updated_at
+        `SELECT id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, snoozed_until, created_at, updated_at
          FROM attn_items WHERE id = ?`
       )
       .get(id) as unknown as AttnRow | undefined;
@@ -80,6 +86,10 @@ export class NodeSqliteQueueStore implements QueueStore {
     if (patch.seenAt !== undefined) {
       sets.push("seen_at = ?");
       params.push(patch.seenAt);
+    }
+    if (patch.snoozedUntil !== undefined) {
+      sets.push("snoozed_until = ?");
+      params.push(patch.snoozedUntil);
     }
     if (patch.reply !== undefined) {
       sets.push("reply = ?");

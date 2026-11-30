@@ -51,6 +51,7 @@ export interface AttnItem {
   status: AttnStatus;
   reply: string | null;
   seenAt: number | null;
+  snoozedUntil: number | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -131,7 +132,7 @@ export async function fetchItems(
 export async function patchItem(
   config: ConnectionConfig,
   id: string,
-  patch: { status?: AttnStatus; seenAt?: number | null; reply?: string | null }
+  patch: { status?: AttnStatus; seenAt?: number | null; snoozedUntil?: number | null; reply?: string | null }
 ): Promise<AttnItem> {
   const res = await fetch(apiUrl(config, `/api/items/${encodeURIComponent(id)}`), {
     method: "PATCH",

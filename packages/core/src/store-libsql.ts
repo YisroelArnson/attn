@@ -38,6 +38,11 @@ export class LibSqlQueueStore implements QueueStore {
     for (const sql of statements) {
       await this.client.execute(sql);
     }
+    try {
+      await this.client.execute(`ALTER TABLE attn_items ADD COLUMN snoozed_until INTEGER`);
+    } catch {
+      // column already exists
+    }
     this.initialized = true;
   }
 
@@ -45,8 +50,8 @@ export class LibSqlQueueStore implements QueueStore {
     await this.ensureSchema();
     await this.client.execute({
       sql: `INSERT INTO attn_items (
-        id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, snoozed_until, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         item.id,
         item.text,
@@ -59,6 +64,7 @@ export class LibSqlQueueStore implements QueueStore {
         item.status,
         item.reply,
         item.seenAt,
+        item.snoozedUntil,
         item.createdAt,
         item.updatedAt,
       ],
@@ -69,7 +75,7 @@ export class LibSqlQueueStore implements QueueStore {
   async get(id: string): Promise<AttnItem | null> {
     await this.ensureSchema();
     const res = await this.client.execute({
-      sql: `SELECT id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, created_at, updated_at
+      sql: `SELECT id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, snoozed_until, created_at, updated_at
             FROM attn_items WHERE id = ?`,
       args: [id],
     });
@@ -96,6 +102,10 @@ export class LibSqlQueueStore implements QueueStore {
     if (patch.seenAt !== undefined) {
       sets.push("seen_at = ?");
       args.push(patch.seenAt);
+    }
+    if (patch.snoozedUntil !== undefined) {
+      sets.push("snoozed_until = ?");
+      args.push(patch.snoozedUntil);
     }
     if (patch.reply !== undefined) {
       sets.push("reply = ?");

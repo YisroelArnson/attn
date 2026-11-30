@@ -61,6 +61,7 @@ export class MemoryQueueStore implements QueueStore {
       ...existing,
       ...(patch.status !== undefined ? { status: patch.status } : {}),
       ...(patch.seenAt !== undefined ? { seenAt: patch.seenAt } : {}),
+      ...(patch.snoozedUntil !== undefined ? { snoozedUntil: patch.snoozedUntil } : {}),
       ...(patch.reply !== undefined ? { reply: patch.reply } : {}),
       updatedAt,
     };

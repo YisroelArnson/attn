@@ -179,6 +179,16 @@ export function validateUpdateInput(
     patch.seenAt = record.seenAt as number | null;
   }
 
+  if (record.snoozedUntil !== undefined) {
+    if (
+      record.snoozedUntil !== null &&
+      (typeof record.snoozedUntil !== "number" || !Number.isFinite(record.snoozedUntil))
+    ) {
+      return { ok: false, error: "snoozedUntil must be a unix ms number or null" };
+    }
+    patch.snoozedUntil = record.snoozedUntil as number | null;
+  }
+
   if (record.reply !== undefined) {
     const reply = cleanOptionalString(record.reply, "reply", MAX_REPLY_LEN);
     if (!reply.ok) return reply;

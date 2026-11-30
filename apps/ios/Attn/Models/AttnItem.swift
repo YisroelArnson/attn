@@ -29,8 +29,26 @@ struct AttnItem: Identifiable, Codable, Hashable, Sendable {
     var status: AttnStatus
     var reply: String?
     var seenAt: Double?
+    var snoozedUntil: Double?
     let createdAt: Double
     var updatedAt: Double
+
+    var isCurrentlySnoozed: Bool {
+        guard let snoozedUntil else { return false }
+        return snoozedUntil > Date().timeIntervalSince1970 * 1000.0
+    }
+
+    var snoozeRemainingLabel: String? {
+        guard let snoozedUntil else { return nil }
+        let remainingSec = snoozedUntil / 1000.0 - Date().timeIntervalSince1970
+        guard remainingSec > 0 else { return nil }
+        let minutes = max(1, Int((remainingSec / 60.0).rounded()))
+        if minutes < 60 { return "in \(minutes)m" }
+        let hours = Int((Double(minutes) / 60.0).rounded())
+        if hours < 24 { return "in \(hours)h" }
+        return Date(timeIntervalSince1970: snoozedUntil / 1000.0)
+            .formatted(.dateTime.month(.abbreviated).day())
+    }
 
     var resolvedURLString: String? {
         guard let raw = url?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {

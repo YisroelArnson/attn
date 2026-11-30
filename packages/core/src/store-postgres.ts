@@ -43,8 +43,8 @@ export class PostgresQueueStore implements QueueStore {
     await this.ensureSchema();
     await this.query(
       `INSERT INTO attn_items (
-        id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, created_at, updated_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+        id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, snoozed_until, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
       [
         item.id,
         item.text,
@@ -57,6 +57,7 @@ export class PostgresQueueStore implements QueueStore {
         item.status,
         item.reply,
         item.seenAt,
+        item.snoozedUntil,
         item.createdAt,
         item.updatedAt,
       ]
@@ -67,7 +68,7 @@ export class PostgresQueueStore implements QueueStore {
   async get(id: string): Promise<AttnItem | null> {
     await this.ensureSchema();
     const res = await this.query(
-      `SELECT id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, created_at, updated_at
+      `SELECT id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, snoozed_until, created_at, updated_at
        FROM attn_items WHERE id = $1`,
       [id]
     );
@@ -95,6 +96,10 @@ export class PostgresQueueStore implements QueueStore {
       params.push(patch.seenAt);
       sets.push(`seen_at = $${params.length}`);
     }
+    if (patch.snoozedUntil !== undefined) {
+      params.push(patch.snoozedUntil);
+      sets.push(`snoozed_until = $${params.length}`);
+    }
     if (patch.reply !== undefined) {
       params.push(patch.reply);
       sets.push(`reply = $${params.length}`);
@@ -103,7 +108,7 @@ export class PostgresQueueStore implements QueueStore {
     params.push(id);
     const res = await this.query(
       `UPDATE attn_items SET ${sets.join(", ")} WHERE id = $${params.length}
-       RETURNING id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, created_at, updated_at`,
+       RETURNING id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, snoozed_until, created_at, updated_at`,
       params
     );
     const row = res.rows[0] as unknown as AttnRow | undefined;

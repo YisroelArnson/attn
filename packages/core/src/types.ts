@@ -22,6 +22,7 @@ export interface AttnItem {
   status: AttnStatus;
   reply: string | null;
   seenAt: number | null;
+  snoozedUntil: number | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -39,6 +40,7 @@ export interface CreateItemInput {
 export interface UpdateItemInput {
   status?: AttnStatus;
   seenAt?: number | null;
+  snoozedUntil?: number | null;
   reply?: string | null;
 }
 

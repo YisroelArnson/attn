@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS attn_items (
   status TEXT NOT NULL DEFAULT 'open',
   reply TEXT,
   seen_at INTEGER,
+  snoozed_until INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -71,9 +72,12 @@ CREATE TABLE IF NOT EXISTS attn_items (
   status TEXT NOT NULL DEFAULT 'open',
   reply TEXT,
   seen_at BIGINT,
+  snoozed_until BIGINT,
   created_at BIGINT NOT NULL,
   updated_at BIGINT NOT NULL
 );
+
+ALTER TABLE attn_items ADD COLUMN IF NOT EXISTS snoozed_until BIGINT;
 
 CREATE INDEX IF NOT EXISTS idx_attn_items_status_created
   ON attn_items (status, created_at DESC);
@@ -128,6 +132,7 @@ export interface AttnRow {
   status: string;
   reply: string | null;
   seen_at: number | string | null;
+  snoozed_until?: number | string | null;
   created_at: number | string;
   updated_at: number | string;
 }
@@ -175,6 +180,8 @@ export function rowToItem(row: AttnRow): AttnItem {
     status: (row.status === "done" ? "done" : "open") as AttnStatus,
     reply: row.reply === null || row.reply === undefined ? null : String(row.reply),
     seenAt: row.seen_at === null || row.seen_at === undefined ? null : Number(row.seen_at),
+    snoozedUntil:
+      row.snoozed_until === null || row.snoozed_until === undefined ? null : Number(row.snoozed_until),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
   };
@@ -237,7 +244,7 @@ export function buildListQuery(
 
   params.push(limit);
   const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
-  const sql = `SELECT id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, created_at, updated_at
+  const sql = `SELECT id, text, context, kind, source, project, url, agent_id, status, reply, seen_at, snoozed_until, created_at, updated_at
     FROM attn_items
     ${where}
     ORDER BY created_at DESC, id DESC

@@ -1,17 +1,25 @@
 import { useRef, useState } from "react";
 import type { AttnItem } from "../api.js";
 
+export const SNOOZE_PRESETS = [
+  { label: "10m", minutes: 10 },
+  { label: "1h", minutes: 60 },
+  { label: "24h", minutes: 60 * 24 },
+] as const;
+
 interface QueueItemRowProps {
   item: AttnItem;
   dateLabel: string | null;
+  snoozeLabel?: string | null;
   active: boolean;
   onFocusRow: () => void;
   onOpen: (item: AttnItem) => void;
   onPeek: (item: AttnItem) => void;
   onToggleDone: (item: AttnItem) => void;
+  onSnooze: (item: AttnItem, minutes: number | null) => void;
 }
 
-const LONG_PRESS_MS = 380;
+const LONG_PRESS_MS = 350;
 
 function firstContextLine(context: string | null): string | null {
   if (!context) return null;
@@ -26,19 +34,22 @@ function firstContextLine(context: string | null): string | null {
 export function QueueItemRow({
   item,
   dateLabel,
+  snoozeLabel,
   active,
   onFocusRow,
   onOpen,
   onPeek,
   onToggleDone,
+  onSnooze,
 }: QueueItemRowProps) {
   const timerRef = useRef<number | null>(null);
   const longPressedRef = useRef(false);
   const [pressing, setPressing] = useState(false);
+  const [snoozeOpen, setSnoozeOpen] = useState(false);
 
   const snippet = firstContextLine(item.context);
   const sender = item.source || item.project || "agent";
-  const isUnread = !item.seenAt && item.status === "open";
+  const isUnread = !item.seenAt && item.status === "open" && !snoozeLabel;
 
   function cancelPress() {
     if (timerRef.current !== null) {
@@ -84,10 +95,12 @@ export function QueueItemRow({
       className="queue-row"
       data-active={active}
       data-pressing={pressing}
+      data-snooze-open={snoozeOpen}
       tabIndex={active ? 0 : -1}
       role="option"
       aria-selected={active}
       onFocus={onFocusRow}
+      onMouseLeave={() => setSnoozeOpen(false)}
       onPointerDown={handlePointerDown}
       onPointerUp={cancelPress}
       onPointerLeave={cancelPress}
@@ -109,9 +122,53 @@ export function QueueItemRow({
           {item.text}
         </span>
         {snippet ? <span className="row-snippet">{snippet}</span> : null}
+        {snoozeLabel ? <span className="snooze-tag">{snoozeLabel}</span> : null}
       </div>
 
       <div className="row-hover-actions">
+        {snoozeLabel ? (
+          <button
+            type="button"
+            className="hover-action-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSnooze(item, null);
+            }}
+          >
+            Wake
+          </button>
+        ) : item.status === "open" ? (
+          snoozeOpen ? (
+            <div className="snooze-inline-group" onClick={(e) => e.stopPropagation()}>
+              {SNOOZE_PRESETS.map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  className="snooze-chip"
+                  onClick={() => {
+                    setSnoozeOpen(false);
+                    onSnooze(item, p.minutes);
+                  }}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="hover-action-btn"
+              title="Snooze"
+              onClick={(e) => {
+                e.stopPropagation();
+                setSnoozeOpen(true);
+              }}
+            >
+              Snooze
+            </button>
+          )
+        ) : null}
+
         <button
           type="button"
           className="hover-action-btn"
@@ -121,8 +178,9 @@ export function QueueItemRow({
             onPeek(item);
           }}
         >
-          <span>Peek</span>
+          Peek
         </button>
+
         <button
           type="button"
           className="hover-action-btn"
