@@ -57,11 +57,11 @@ struct ContextPeekView: View {
                 .padding(.top, 2)
             }
 
-            if let url = item.url, !url.isEmpty {
+            if let displayURL = item.resolvedURLString, !displayURL.isEmpty {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.up.right.square")
                         .font(.caption2)
-                    Text(url)
+                    Text(displayURL)
                         .font(.caption.monospaced())
                         .lineLimit(1)
                         .truncationMode(.middle)

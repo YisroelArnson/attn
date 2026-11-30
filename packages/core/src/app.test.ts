@@ -37,14 +37,14 @@ describe("attn core API", () => {
         kind: "update",
         source: "claude-code",
         project: "billing-api",
-        url: "t3://thread/abc123",
+        url: "t3-thread://v2/env1/abc123",
         agentId: "sess-1",
       }),
     });
     assert.equal(goodWrite.status, 201);
     const created = (await goodWrite.json()) as { ok: boolean; id: string; item: { text: string; url: string } };
     assert.equal(created.ok, true);
-    assert.equal(created.item.url, "t3://thread/abc123");
+    assert.equal(created.item.url, "t3code://threads/env1/abc123");
 
     // Write key cannot read owner endpoint
     const writeKeyRead = await app.request("/api/items", {

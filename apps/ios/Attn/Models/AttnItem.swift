@@ -32,9 +32,25 @@ struct AttnItem: Identifiable, Codable, Hashable, Sendable {
     let createdAt: Double
     var updatedAt: Double
 
+    var resolvedURLString: String? {
+        guard let raw = url?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        // Rewrite T3 Code's internal markdown thread links into the registered OS scheme (t3code://)
+        if raw.lowercased().hasPrefix("t3-thread://v2/") {
+            let suffix = raw.dropFirst("t3-thread://v2/".count)
+            return "t3code://threads/\(suffix)"
+        }
+        if raw.lowercased().hasPrefix("t3-thread://v1/") {
+            let suffix = raw.dropFirst("t3-thread://v1/".count)
+            return "t3code://threads/\(suffix)"
+        }
+        return raw
+    }
+
     var parsedURL: URL? {
-        guard let url, !url.isEmpty else { return nil }
-        return URL(string: url)
+        guard let resolvedURLString else { return nil }
+        return URL(string: resolvedURLString)
     }
 
     var createdDate: Date {

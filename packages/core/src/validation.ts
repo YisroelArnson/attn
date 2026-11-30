@@ -17,6 +17,19 @@ export function generateItemId(now = Date.now()): string {
   return `itm_${ts}_${rand}`;
 }
 
+export function normalizeAgentUrl(url: string): string {
+  // Rewrite T3 Code's internal markdown thread links into the real OS scheme (t3code://)
+  const t3v2 = /^t3-thread:\/\/v2\/([^/?#]+)\/([^/?#]+)(.*)$/i.exec(url);
+  if (t3v2) {
+    return `t3code://threads/${t3v2[1]}/${t3v2[2]}${t3v2[3] ?? ""}`;
+  }
+  const t3v1 = /^t3-thread:\/\/v1\/([^/?#]+)(.*)$/i.exec(url);
+  if (t3v1) {
+    return `t3code://threads/${t3v1[1]}${t3v1[2] ?? ""}`;
+  }
+  return url;
+}
+
 export function sanitizeUrl(raw: unknown): { ok: true; value: string | null } | { ok: false; error: string } {
   if (raw === undefined || raw === null || raw === "") {
     return { ok: true, value: null };
@@ -24,14 +37,14 @@ export function sanitizeUrl(raw: unknown): { ok: true; value: string | null } | 
   if (typeof raw !== "string") {
     return { ok: false, error: "url must be a string" };
   }
-  const trimmed = raw.trim();
+  const trimmed = normalizeAgentUrl(raw.trim());
   if (!trimmed) return { ok: true, value: null };
   if (trimmed.length > MAX_URL_LEN) {
     return { ok: false, error: `url exceeds ${MAX_URL_LEN} characters` };
   }
   const match = SCHEME_RE.exec(trimmed);
   if (!match) {
-    return { ok: false, error: "url must include a valid scheme (e.g. https://, t3://, claude://)" };
+    return { ok: false, error: "url must include a valid scheme (e.g. https://, t3code://, claude://)" };
   }
   const scheme = match[1]!.toLowerCase();
   if (BLOCKED_SCHEMES.has(scheme)) {

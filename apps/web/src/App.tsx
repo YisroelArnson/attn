@@ -13,6 +13,7 @@ import {
   deleteItem,
   fetchItems,
   loadConnection,
+  openExternalUrl,
   patchItem,
   saveConnection,
   sendTestItem,
@@ -108,7 +109,7 @@ export function App() {
   const handleOpenLink = useCallback(
     (item: AttnItem) => {
       if (item.url) {
-        window.open(item.url, "_blank", "noopener,noreferrer");
+        openExternalUrl(item.url);
       }
       if (!item.seenAt) {
         const now = Date.now();

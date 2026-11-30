@@ -6,7 +6,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@ui-sdk/react/dialog";
-import { type AttnItem, formatRelativeTime } from "../api.js";
+import { type AttnItem, formatRelativeTime, resolveOpenUrl } from "../api.js";
 
 interface ContextPeekDialogProps {
   item: AttnItem | null;
@@ -57,7 +57,7 @@ export function ContextPeekDialog({
               {item.context ?? "No extra context provided by the agent."}
             </div>
 
-            {item.url ? <p className="peek-url">{item.url}</p> : null}
+            {item.url ? <p className="peek-url">{resolveOpenUrl(item.url)}</p> : null}
 
             <div className="dialog-actions">
               <button

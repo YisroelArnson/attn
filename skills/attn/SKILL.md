@@ -35,8 +35,22 @@ Do **not** spam minor intermediate tool steps. One crisp item per meaningful che
 - **`kind`**: `"update"` (default) or `"question"`.
 - **`source`**: Short name of your surface/harness (e.g. `"t3-code"`, `"claude-code"`, `"codex"`, `"gemini"`, `"grok"`).
 - **`project`**: Short repo or project name (e.g. `"billing-api"`).
-- **`url`**: Direct link back to where you are working (e.g. T3 thread URL, Claude session link, GitHub PR URL, or deep link) so tapping the item jumps straight here.
+- **`url`**: Direct link back to where you are working so tapping the item jumps straight there. Follow the surface link rules below so links work consistently on both macOS and iPhone.
 - **`agentId`** *(optional)*: Your session/thread ID (useful for scoped read-back).
+
+## Canonical `url` Formats by Surface
+
+**Rule of thumb:** Prefer an `https://` Universal Link when the surface has one (works on Desktop Web, Mobile Web, and opens the native iOS app automatically). Use the registered OS scheme when jumping to a native app session. **Never** send internal markdown-only schemes like `t3-thread://`.
+
+| Surface | `source` | Recommended `url` |
+|---|---|---|
+| **T3 Code** | `t3-code` | `t3code://threads/<environmentId>/<threadId>` |
+| **Claude Code (Web/Cloud)** | `claude-code` | `https://claude.ai/code/...` *(Universal Link)* |
+| **Claude Desktop / Mobile** | `claude` | `https://claude.ai/chat/<chatId>` or `claude://claude.ai/chat/<chatId>` |
+| **Codex** | `codex` | `https://chatgpt.com/codex/tasks/<taskId>` or GitHub PR URL |
+| **Cursor / VS Code** | `cursor` / `vscode` | GitHub PR/branch URL (`https://github.com/...`) if mobile-friendly, or `cursor://file/<abs-path>` / `vscode://file/<abs-path>` |
+| **Antigravity / OpenCode / Warp** | `antigravity` / `opencode` / `warp` | PR/deployment URL, or `antigravity://` / `opencode://` / `warp://` |
+| **Grok / Any web agent** | `grok` | `https://grok.com/...` or PR/deployment URL |
 
 ## Send an item
 

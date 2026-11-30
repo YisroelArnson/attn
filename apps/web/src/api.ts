@@ -134,6 +134,32 @@ export async function sendTestItem(config: ConnectionConfig, text: string, conte
   return data.item;
 }
 
+export function resolveOpenUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  const t3v2 = /^t3-thread:\/\/v2\/([^/?#]+)\/([^/?#]+)(.*)$/i.exec(trimmed);
+  if (t3v2) return `t3code://threads/${t3v2[1]}/${t3v2[2]}${t3v2[3] ?? ""}`;
+  const t3v1 = /^t3-thread:\/\/v1\/([^/?#]+)(.*)$/i.exec(trimmed);
+  if (t3v1) return `t3code://threads/${t3v1[1]}${t3v1[2] ?? ""}`;
+  return trimmed;
+}
+
+export function openExternalUrl(rawUrl: string): void {
+  const url = resolveOpenUrl(rawUrl);
+  if (/^https?:\/\//i.test(url)) {
+    window.open(url, "_blank", "noopener,noreferrer");
+    return;
+  }
+  // Custom OS schemes (t3code://, claude://, cursor://, vscode://, etc.):
+  // avoid target="_blank" so the browser hands off to the native app without spawning a blank tab.
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.rel = "noopener noreferrer";
+  anchor.style.display = "none";
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+}
+
 export function formatRelativeTime(timestampMs: number, now = Date.now()): string {
   const diffSec = Math.max(0, Math.floor((now - timestampMs) / 1000));
   if (diffSec < 45) return "now";

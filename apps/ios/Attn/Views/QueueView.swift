@@ -1,12 +1,13 @@
 import SwiftUI
+import UIKit
 
 struct QueueView: View {
-    @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
 
     @Bindable var store: AttnStore
 
     @State private var inspectedItem: AttnItem?
+    @State private var unopenableSchemeNotice: String?
     @State private var showSettings = false
     @State private var hapticCount = 0
 
@@ -57,11 +58,36 @@ struct QueueView: View {
             .sheet(isPresented: $showSettings) {
                 SettingsView(store: store)
             }
-            .sheet(item: $inspectedItem) { item in
+            .sheet(item: $inspectedItem, onDismiss: {
+                unopenableSchemeNotice = nil
+            }) { item in
                 NavigationStack {
                     ScrollView {
-                        ContextPeekView(item: item)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 12) {
+                            if let notice = unopenableSchemeNotice {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "laptopcomputer")
+                                        .foregroundStyle(.orange)
+                                    Text(notice)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    if let link = item.resolvedURLString {
+                                        Button("Copy") {
+                                            UIPasteboard.general.string = link
+                                        }
+                                        .font(.footnote.weight(.semibold))
+                                    }
+                                }
+                                .padding(12)
+                                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                                .padding(.horizontal, 16)
+                                .padding(.top, 12)
+                            }
+
+                            ContextPeekView(item: item)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
                     .background(Color(.secondarySystemBackground))
                     .navigationTitle("Context")
@@ -205,17 +231,25 @@ struct QueueView: View {
 
     private func handleTap(_ item: AttnItem) {
         if let url = item.parsedURL {
-            store.markSeen(item)
-            openURL(url)
+            openItemURL(item, url: url)
         } else {
             store.markSeen(item)
+            unopenableSchemeNotice = nil
             inspectedItem = item
         }
     }
 
-    private func openItemURL(_ item: AttnItem) {
-        guard let url = item.parsedURL else { return }
+    private func openItemURL(_ item: AttnItem, url: URL? = nil) {
+        guard let target = url ?? item.parsedURL else { return }
         store.markSeen(item)
-        openURL(url)
+        UIApplication.shared.open(target, options: [:]) { accepted in
+            if !accepted {
+                Task { @MainActor in
+                    let scheme = target.scheme ?? "link"
+                    self.unopenableSchemeNotice = "No app on this iPhone handles \(scheme):// links."
+                    self.inspectedItem = item
+                }
+            }
+        }
     }
 }
