@@ -8,6 +8,7 @@ struct QueueView: View {
 
     @State private var inspectedItem: AttnItem?
     @State private var unopenableSchemeNotice: String?
+    @State private var showBots = false
     @State private var showSettings = false
     @State private var hapticCount = 0
 
@@ -38,6 +39,16 @@ struct QueueView: View {
                     .frame(width: 156)
                 }
 
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showBots = true
+                    } label: {
+                        Image(systemName: "person.badge.key")
+                    }
+                    .accessibilityLabel("Bots and Invites")
+                    .disabled(!store.isConfigured)
+                }
+
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showSettings = true
@@ -55,6 +66,9 @@ struct QueueView: View {
             }
             .animation(.snappy(duration: 0.22), value: store.undoCandidate != nil)
             .sensoryFeedback(.impact(flexibility: .soft), trigger: hapticCount)
+            .sheet(isPresented: $showBots) {
+                AgentsView(store: store)
+            }
             .sheet(isPresented: $showSettings) {
                 SettingsView(store: store)
             }

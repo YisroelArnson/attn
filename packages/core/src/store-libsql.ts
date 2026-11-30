@@ -1,5 +1,22 @@
-import type { AttnItem, ListItemsFilter, QueueStore, UpdateItemInput } from "./types.js";
-import { type AttnRow, SQLITE_SCHEMA_SQL, buildListQuery, rowToItem } from "./store-sql.js";
+import type {
+  AttnAgent,
+  AttnInvite,
+  AttnItem,
+  ListItemsFilter,
+  QueueStore,
+  UpdateAgentInput,
+  UpdateItemInput,
+} from "./types.js";
+import {
+  type AgentRow,
+  type AttnRow,
+  type InviteRow,
+  SQLITE_SCHEMA_SQL,
+  buildListQuery,
+  rowToAgent,
+  rowToInvite,
+  rowToItem,
+} from "./store-sql.js";
 
 export interface LibSqlClientLike {
   execute(stmt: { sql: string; args?: unknown[] } | string): Promise<{
@@ -119,5 +136,181 @@ export class LibSqlQueueStore implements QueueStore {
     );
     const row = res.rows[0] as { cnt?: number; max_u?: number } | undefined;
     return `libsql-${row?.cnt ?? 0}-${row?.max_u ?? 0}`;
+  }
+
+  // Agents
+  async createAgent(agent: AttnAgent): Promise<AttnAgent> {
+    await this.ensureSchema();
+    await this.client.execute({
+      sql: `INSERT INTO attn_agents (
+        id, name, role, project, token_hash, token_prefix, revoked_at, last_used_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        agent.id,
+        agent.name,
+        agent.role,
+        agent.project,
+        agent.tokenHash,
+        agent.tokenPrefix,
+        agent.revokedAt,
+        agent.lastUsedAt,
+        agent.createdAt,
+        agent.updatedAt,
+      ],
+    });
+    return agent;
+  }
+
+  async getAgent(id: string): Promise<AttnAgent | null> {
+    await this.ensureSchema();
+    const res = await this.client.execute({
+      sql: `SELECT id, name, role, project, token_hash, token_prefix, revoked_at, last_used_at, created_at, updated_at
+            FROM attn_agents WHERE id = ?`,
+      args: [id],
+    });
+    const row = res.rows[0] as unknown as AgentRow | undefined;
+    return row ? rowToAgent(row) : null;
+  }
+
+  async getAgentByTokenHash(tokenHash: string): Promise<AttnAgent | null> {
+    await this.ensureSchema();
+    const res = await this.client.execute({
+      sql: `SELECT id, name, role, project, token_hash, token_prefix, revoked_at, last_used_at, created_at, updated_at
+            FROM attn_agents WHERE token_hash = ?`,
+      args: [tokenHash],
+    });
+    const row = res.rows[0] as unknown as AgentRow | undefined;
+    return row ? rowToAgent(row) : null;
+  }
+
+  async listAgents(): Promise<AttnAgent[]> {
+    await this.ensureSchema();
+    const res = await this.client.execute(
+      `SELECT id, name, role, project, token_hash, token_prefix, revoked_at, last_used_at, created_at, updated_at
+       FROM attn_agents ORDER BY created_at DESC`
+    );
+    return res.rows.map((r) => rowToAgent(r as unknown as AgentRow));
+  }
+
+  async updateAgent(id: string, patch: UpdateAgentInput, updatedAt: number): Promise<AttnAgent | null> {
+    await this.ensureSchema();
+    const sets: string[] = ["updated_at = ?"];
+    const args: unknown[] = [updatedAt];
+
+    if (patch.name !== undefined) {
+      sets.push("name = ?");
+      args.push(patch.name);
+    }
+    if (patch.role !== undefined) {
+      sets.push("role = ?");
+      args.push(patch.role);
+    }
+    if (patch.project !== undefined) {
+      sets.push("project = ?");
+      args.push(patch.project);
+    }
+    if (patch.revokedAt !== undefined) {
+      sets.push("revoked_at = ?");
+      args.push(patch.revokedAt);
+    }
+
+    args.push(id);
+    const res = await this.client.execute({
+      sql: `UPDATE attn_agents SET ${sets.join(", ")} WHERE id = ?`,
+      args,
+    });
+    if (res.rowsAffected === 0) return null;
+    return this.getAgent(id);
+  }
+
+  async touchAgentLastUsed(id: string, usedAt: number): Promise<void> {
+    await this.ensureSchema();
+    await this.client.execute({
+      sql: `UPDATE attn_agents SET last_used_at = ? WHERE id = ?`,
+      args: [usedAt, id],
+    });
+  }
+
+  async deleteAgent(id: string): Promise<boolean> {
+    await this.ensureSchema();
+    const res = await this.client.execute({
+      sql: `DELETE FROM attn_agents WHERE id = ?`,
+      args: [id],
+    });
+    return res.rowsAffected > 0;
+  }
+
+  // Invites
+  async createInvite(invite: AttnInvite): Promise<AttnInvite> {
+    await this.ensureSchema();
+    await this.client.execute({
+      sql: `INSERT INTO attn_invites (
+        id, code_hash, name, role, project, expires_at, claimed_at, agent_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        invite.id,
+        invite.codeHash,
+        invite.name,
+        invite.role,
+        invite.project,
+        invite.expiresAt,
+        invite.claimedAt,
+        invite.agentId,
+        invite.createdAt,
+      ],
+    });
+    return invite;
+  }
+
+  async listActiveInvites(nowMs: number): Promise<AttnInvite[]> {
+    await this.ensureSchema();
+    const res = await this.client.execute({
+      sql: `SELECT id, code_hash, name, role, project, expires_at, claimed_at, agent_id, created_at
+            FROM attn_invites WHERE claimed_at IS NULL AND expires_at > ?
+            ORDER BY created_at DESC`,
+      args: [nowMs],
+    });
+    return res.rows.map((r) => rowToInvite(r as unknown as InviteRow));
+  }
+
+  async claimInviteByCodeHash(
+    codeHash: string,
+    agentTemplate: AttnAgent,
+    claimedAt: number
+  ): Promise<{ invite: AttnInvite; agent: AttnAgent } | null> {
+    await this.ensureSchema();
+    const res = await this.client.execute({
+      sql: `UPDATE attn_invites SET claimed_at = ?, agent_id = ?
+            WHERE code_hash = ? AND claimed_at IS NULL AND expires_at > ?`,
+      args: [claimedAt, agentTemplate.id, codeHash, claimedAt],
+    });
+    if (res.rowsAffected === 0) return null;
+
+    const found = await this.client.execute({
+      sql: `SELECT id, code_hash, name, role, project, expires_at, claimed_at, agent_id, created_at
+            FROM attn_invites WHERE code_hash = ?`,
+      args: [codeHash],
+    });
+    const row = found.rows[0] as unknown as InviteRow | undefined;
+    if (!row) return null;
+
+    const invite = rowToInvite(row);
+    const agent: AttnAgent = {
+      ...agentTemplate,
+      name: invite.name,
+      role: invite.role,
+      project: invite.project,
+    };
+    await this.createAgent(agent);
+    return { invite, agent };
+  }
+
+  async deleteInvite(id: string): Promise<boolean> {
+    await this.ensureSchema();
+    const res = await this.client.execute({
+      sql: `DELETE FROM attn_invites WHERE id = ?`,
+      args: [id],
+    });
+    return res.rowsAffected > 0;
   }
 }

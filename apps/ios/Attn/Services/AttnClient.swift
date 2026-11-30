@@ -46,6 +46,8 @@ final class AttnStore {
 
     var selectedStatus: AttnStatus = .open
     var items: [AttnItem] = []
+    var agents: [AttnAgent] = []
+    var invites: [AttnInvite] = []
     var isLoading = false
     var errorMessage: String?
     var undoCandidate: (item: AttnItem, previousStatus: AttnStatus)?
@@ -229,5 +231,90 @@ final class AttnStore {
                 throw AttnClientError.httpStatus(http.statusCode)
             }
         }
+    }
+
+    // MARK: - Connected Bots & One-Time Invites
+
+    func refreshAgentsAndInvites() async {
+        guard isConfigured else { return }
+        do {
+            async let agentsData = authedRequest(path: "/api/agents", method: "GET")
+            async let invitesData = authedRequest(path: "/api/invites", method: "GET")
+            let (aData, iData) = try await (agentsData, invitesData)
+            self.agents = try JSONDecoder().decode(AgentsListResponse.self, from: aData).agents
+            self.invites = try JSONDecoder().decode(InvitesListResponse.self, from: iData).invites
+            self.errorMessage = nil
+        } catch {
+            self.errorMessage = error.localizedDescription
+        }
+    }
+
+    func createInvite(name: String, role: AgentRole, project: String?) async throws -> CreatedInviteResponse {
+        var payload: [String: Any] = ["name": name, "role": role.rawValue]
+        if let project, !project.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payload["project"] = project.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        let data = try await authedRequest(path: "/api/invites", method: "POST", body: body)
+        let created = try JSONDecoder().decode(CreatedInviteResponse.self, from: data)
+        await refreshAgentsAndInvites()
+        return created
+    }
+
+    func cancelInvite(_ invite: AttnInvite) async {
+        invites.removeAll { $0.id == invite.id }
+        _ = try? await authedRequest(path: "/api/invites/\(invite.id)", method: "DELETE")
+    }
+
+    func updateAgent(_ agent: AttnAgent, role: AgentRole? = nil, revoked: Bool? = nil) async {
+        var payload: [String: Any] = [:]
+        if let role { payload["role"] = role.rawValue }
+        if let revoked { payload["revoked"] = revoked }
+        guard !payload.isEmpty else { return }
+
+        do {
+            let body = try JSONSerialization.data(withJSONObject: payload)
+            let data = try await authedRequest(path: "/api/agents/\(agent.id)", method: "PATCH", body: body)
+            let updated = try JSONDecoder().decode(SingleAgentResponse.self, from: data).agent
+            if let idx = agents.firstIndex(where: { $0.id == updated.id }) {
+                agents[idx] = updated
+            }
+        } catch {
+            self.errorMessage = error.localizedDescription
+            await refreshAgentsAndInvites()
+        }
+    }
+
+    func deleteAgent(_ agent: AttnAgent) async {
+        agents.removeAll { $0.id == agent.id }
+        do {
+            _ = try await authedRequest(path: "/api/agents/\(agent.id)", method: "DELETE")
+        } catch {
+            self.errorMessage = error.localizedDescription
+            await refreshAgentsAndInvites()
+        }
+    }
+
+    private func authedRequest(path: String, method: String, body: Data? = nil) async throws -> Data {
+        guard isConfigured else { throw AttnClientError.missingServerURL }
+        guard let url = URL(string: "\(serverURL)\(path)") else { throw AttnClientError.invalidURL }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 12
+        if !ownerToken.isEmpty {
+            request.setValue("Bearer \(ownerToken)", forHTTPHeaderField: "Authorization")
+        }
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse {
+            if http.statusCode == 401 { throw AttnClientError.unauthorized }
+            guard (200...299).contains(http.statusCode) else {
+                throw AttnClientError.httpStatus(http.statusCode)
+            }
+        }
+        return data
     }
 }

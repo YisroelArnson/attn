@@ -1,5 +1,21 @@
-import type { AttnItem, ListItemsFilter, QueueStore, UpdateItemInput } from "./types.js";
-import { type AttnRow, buildListQuery, rowToItem } from "./store-sql.js";
+import type {
+  AttnAgent,
+  AttnInvite,
+  AttnItem,
+  ListItemsFilter,
+  QueueStore,
+  UpdateAgentInput,
+  UpdateItemInput,
+} from "./types.js";
+import {
+  type AgentRow,
+  type AttnRow,
+  type InviteRow,
+  buildListQuery,
+  rowToAgent,
+  rowToInvite,
+  rowToItem,
+} from "./store-sql.js";
 
 export interface D1PreparedStatementLike {
   bind(...values: unknown[]): D1PreparedStatementLike;
@@ -81,9 +97,7 @@ export class D1QueueStore implements QueueStore {
       .bind(...params)
       .run();
 
-    if ((res.meta?.changes ?? 0) === 0) {
-      return null;
-    }
+    if ((res.meta?.changes ?? 0) === 0) return null;
     return this.get(id);
   }
 
@@ -105,5 +119,174 @@ export class D1QueueStore implements QueueStore {
       .prepare(`SELECT COUNT(*) AS cnt, COALESCE(MAX(updated_at), 0) AS max_u FROM attn_items`)
       .first<{ cnt: number; max_u: number }>();
     return `d1-${row?.cnt ?? 0}-${row?.max_u ?? 0}`;
+  }
+
+  // Agents
+  async createAgent(agent: AttnAgent): Promise<AttnAgent> {
+    await this.db
+      .prepare(
+        `INSERT INTO attn_agents (
+          id, name, role, project, token_hash, token_prefix, revoked_at, last_used_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        agent.id,
+        agent.name,
+        agent.role,
+        agent.project,
+        agent.tokenHash,
+        agent.tokenPrefix,
+        agent.revokedAt,
+        agent.lastUsedAt,
+        agent.createdAt,
+        agent.updatedAt
+      )
+      .run();
+    return agent;
+  }
+
+  async getAgent(id: string): Promise<AttnAgent | null> {
+    const row = await this.db
+      .prepare(
+        `SELECT id, name, role, project, token_hash, token_prefix, revoked_at, last_used_at, created_at, updated_at
+         FROM attn_agents WHERE id = ?`
+      )
+      .bind(id)
+      .first<AgentRow>();
+    return row ? rowToAgent(row) : null;
+  }
+
+  async getAgentByTokenHash(tokenHash: string): Promise<AttnAgent | null> {
+    const row = await this.db
+      .prepare(
+        `SELECT id, name, role, project, token_hash, token_prefix, revoked_at, last_used_at, created_at, updated_at
+         FROM attn_agents WHERE token_hash = ?`
+      )
+      .bind(tokenHash)
+      .first<AgentRow>();
+    return row ? rowToAgent(row) : null;
+  }
+
+  async listAgents(): Promise<AttnAgent[]> {
+    const res = await this.db
+      .prepare(
+        `SELECT id, name, role, project, token_hash, token_prefix, revoked_at, last_used_at, created_at, updated_at
+         FROM attn_agents ORDER BY created_at DESC`
+      )
+      .all<AgentRow>();
+    return (res.results ?? []).map(rowToAgent);
+  }
+
+  async updateAgent(id: string, patch: UpdateAgentInput, updatedAt: number): Promise<AttnAgent | null> {
+    const sets: string[] = ["updated_at = ?"];
+    const params: unknown[] = [updatedAt];
+
+    if (patch.name !== undefined) {
+      sets.push("name = ?");
+      params.push(patch.name);
+    }
+    if (patch.role !== undefined) {
+      sets.push("role = ?");
+      params.push(patch.role);
+    }
+    if (patch.project !== undefined) {
+      sets.push("project = ?");
+      params.push(patch.project);
+    }
+    if (patch.revokedAt !== undefined) {
+      sets.push("revoked_at = ?");
+      params.push(patch.revokedAt);
+    }
+
+    params.push(id);
+    const res = await this.db
+      .prepare(`UPDATE attn_agents SET ${sets.join(", ")} WHERE id = ?`)
+      .bind(...params)
+      .run();
+    if ((res.meta?.changes ?? 0) === 0) return null;
+    return this.getAgent(id);
+  }
+
+  async touchAgentLastUsed(id: string, usedAt: number): Promise<void> {
+    await this.db.prepare(`UPDATE attn_agents SET last_used_at = ? WHERE id = ?`).bind(usedAt, id).run();
+  }
+
+  async deleteAgent(id: string): Promise<boolean> {
+    const res = await this.db.prepare(`DELETE FROM attn_agents WHERE id = ?`).bind(id).run();
+    return (res.meta?.changes ?? 0) > 0;
+  }
+
+  // Invites
+  async createInvite(invite: AttnInvite): Promise<AttnInvite> {
+    await this.db
+      .prepare(
+        `INSERT INTO attn_invites (
+          id, code_hash, name, role, project, expires_at, claimed_at, agent_id, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        invite.id,
+        invite.codeHash,
+        invite.name,
+        invite.role,
+        invite.project,
+        invite.expiresAt,
+        invite.claimedAt,
+        invite.agentId,
+        invite.createdAt
+      )
+      .run();
+    return invite;
+  }
+
+  async listActiveInvites(nowMs: number): Promise<AttnInvite[]> {
+    const res = await this.db
+      .prepare(
+        `SELECT id, code_hash, name, role, project, expires_at, claimed_at, agent_id, created_at
+         FROM attn_invites WHERE claimed_at IS NULL AND expires_at > ?
+         ORDER BY created_at DESC`
+      )
+      .bind(nowMs)
+      .all<InviteRow>();
+    return (res.results ?? []).map(rowToInvite);
+  }
+
+  async claimInviteByCodeHash(
+    codeHash: string,
+    agentTemplate: AttnAgent,
+    claimedAt: number
+  ): Promise<{ invite: AttnInvite; agent: AttnAgent } | null> {
+    const res = await this.db
+      .prepare(
+        `UPDATE attn_invites SET claimed_at = ?, agent_id = ?
+         WHERE code_hash = ? AND claimed_at IS NULL AND expires_at > ?`
+      )
+      .bind(claimedAt, agentTemplate.id, codeHash, claimedAt)
+      .run();
+    if ((res.meta?.changes ?? 0) === 0) return null;
+
+    const row = await this.db
+      .prepare(
+        `SELECT id, code_hash, name, role, project, expires_at, claimed_at, agent_id, created_at
+         FROM attn_invites WHERE code_hash = ?`
+      )
+      .bind(codeHash)
+      .first<InviteRow>();
+    if (!row) return null;
+
+    const invite = rowToInvite(row);
+    const agent: AttnAgent = {
+      ...agentTemplate,
+      name: invite.name,
+      role: invite.role,
+      project: invite.project,
+    };
+    await this.createAgent(agent);
+    return { invite, agent };
+  }
+
+  async deleteInvite(id: string): Promise<boolean> {
+    const res = await this.db.prepare(`DELETE FROM attn_invites WHERE id = ?`).bind(id).run();
+    return (res.meta?.changes ?? 0) > 0;
   }
 }

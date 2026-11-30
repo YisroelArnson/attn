@@ -1,4 +1,5 @@
-import type { AttnAuthConfig } from "./types.js";
+import type { AttnAgent, AttnAuthConfig, QueueStore } from "./types.js";
+import { sha256Hex } from "./validation.js";
 
 /**
  * Constant-time string equality check that works in all Web-standard runtimes
@@ -31,11 +32,10 @@ export function isOwnerAuthorized(auth: AttnAuthConfig, authHeader: string | und
   return safeEqual(bearer, auth.ownerToken);
 }
 
-export function isWriteAuthorized(
+export function isStaticWriteAuthorized(
   auth: AttnAuthConfig,
   opts: { authHeader?: string; writeKeyHeader?: string; pathWriteKey?: string }
 ): boolean {
-  // If no writeKey is configured, ingest is open (write-only; cannot read existing items).
   if (!auth.writeKey) return true;
 
   const candidates = [
@@ -51,10 +51,25 @@ export function isWriteAuthorized(
   return false;
 }
 
-export function isAgentReadAuthorized(auth: AttnAuthConfig, authHeader: string | undefined): boolean {
+export function isStaticAgentReadAuthorized(auth: AttnAuthConfig, authHeader: string | undefined): boolean {
   const bearer = extractBearerToken(authHeader);
   if (!bearer) return false;
   if (auth.ownerToken && safeEqual(bearer, auth.ownerToken)) return true;
   if (auth.agentReadToken && safeEqual(bearer, auth.agentReadToken)) return true;
   return false;
+}
+
+export async function resolveBotFromHeader(
+  store: QueueStore,
+  authHeader: string | undefined
+): Promise<{ status: "none" } | { status: "revoked"; agent: AttnAgent } | { status: "active"; agent: AttnAgent }> {
+  const bearer = extractBearerToken(authHeader);
+  if (!bearer || !bearer.startsWith("attn_bot_")) {
+    return { status: "none" };
+  }
+  const hash = await sha256Hex(bearer);
+  const agent = await store.getAgentByTokenHash(hash);
+  if (!agent) return { status: "none" };
+  if (agent.revokedAt !== null) return { status: "revoked", agent };
+  return { status: "active", agent };
 }

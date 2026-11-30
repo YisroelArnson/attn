@@ -1,4 +1,11 @@
-import type { AttnKind, AttnStatus, CreateItemInput, UpdateItemInput } from "./types.js";
+import type {
+  AgentRole,
+  AttnKind,
+  AttnStatus,
+  CreateItemInput,
+  UpdateAgentInput,
+  UpdateItemInput,
+} from "./types.js";
 
 const MAX_TEXT_LEN = 280;
 const MAX_CONTEXT_LEN = 4000;
@@ -8,13 +15,41 @@ const MAX_REPLY_LEN = 1000;
 
 const BLOCKED_SCHEMES = new Set(["javascript:", "data:", "vbscript:", "file:"]);
 const SCHEME_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*:)/;
+const VALID_ROLES = new Set<AgentRole>(["write", "read_own", "read_all", "admin"]);
+
+function randomHex(byteCount: number): string {
+  const bytes = new Uint8Array(byteCount);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 export function generateItemId(now = Date.now()): string {
   const ts = now.toString(36).padStart(9, "0");
-  const bytes = new Uint8Array(6);
-  crypto.getRandomValues(bytes);
-  const rand = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  return `itm_${ts}_${rand}`;
+  return `itm_${ts}_${randomHex(6)}`;
+}
+
+export function generateAgentId(now = Date.now()): string {
+  const ts = now.toString(36).padStart(9, "0");
+  return `agt_${ts}_${randomHex(4)}`;
+}
+
+export function generateInviteId(now = Date.now()): string {
+  const ts = now.toString(36).padStart(9, "0");
+  return `inv_${ts}_${randomHex(4)}`;
+}
+
+export function generateBotToken(): string {
+  return `attn_bot_${randomHex(24)}`;
+}
+
+export function generateInviteCode(): string {
+  return `inv_${randomHex(18)}`;
+}
+
+export async function sha256Hex(value: string): Promise<string> {
+  const data = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export function normalizeAgentUrl(url: string): string {
@@ -148,6 +183,90 @@ export function validateUpdateInput(
     const reply = cleanOptionalString(record.reply, "reply", MAX_REPLY_LEN);
     if (!reply.ok) return reply;
     patch.reply = reply.value;
+  }
+
+  return { ok: true, value: patch };
+}
+
+export function validateCreateInviteInput(
+  body: unknown
+): { ok: true; value: { name: string; role: AgentRole; project: string | null; ttlMinutes: number } } | { ok: false; error: string } {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, error: "Request body must be a JSON object" };
+  }
+  const record = body as Record<string, unknown>;
+
+  if (typeof record.name !== "string" || !record.name.trim()) {
+    return { ok: false, error: "name is required (e.g. 'grokbot')" };
+  }
+  const name = record.name.trim();
+  if (name.length > MAX_META_LEN) {
+    return { ok: false, error: `name exceeds ${MAX_META_LEN} characters` };
+  }
+
+  const rawRole = (record.role ?? "write") as string;
+  if (!VALID_ROLES.has(rawRole as AgentRole)) {
+    return { ok: false, error: "role must be 'write', 'read_own', 'read_all', or 'admin'" };
+  }
+
+  const project = cleanOptionalString(record.project, "project", MAX_META_LEN);
+  if (!project.ok) return project;
+
+  let ttlMinutes = 15;
+  if (record.ttlMinutes !== undefined && record.ttlMinutes !== null) {
+    const n = Number(record.ttlMinutes);
+    if (!Number.isFinite(n) || n < 1 || n > 1440) {
+      return { ok: false, error: "ttlMinutes must be between 1 and 1440" };
+    }
+    ttlMinutes = Math.round(n);
+  }
+
+  return {
+    ok: true,
+    value: {
+      name,
+      role: rawRole as AgentRole,
+      project: project.value,
+      ttlMinutes,
+    },
+  };
+}
+
+export function validateUpdateAgentInput(
+  body: unknown,
+  nowMs: number
+): { ok: true; value: UpdateAgentInput } | { ok: false; error: string } {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, error: "Request body must be a JSON object" };
+  }
+  const record = body as Record<string, unknown>;
+  const patch: UpdateAgentInput = {};
+
+  if (record.name !== undefined) {
+    if (typeof record.name !== "string" || !record.name.trim() || record.name.trim().length > MAX_META_LEN) {
+      return { ok: false, error: `name must be a non-empty string up to ${MAX_META_LEN} characters` };
+    }
+    patch.name = record.name.trim();
+  }
+
+  if (record.role !== undefined) {
+    if (typeof record.role !== "string" || !VALID_ROLES.has(record.role as AgentRole)) {
+      return { ok: false, error: "role must be 'write', 'read_own', 'read_all', or 'admin'" };
+    }
+    patch.role = record.role as AgentRole;
+  }
+
+  if (record.project !== undefined) {
+    const project = cleanOptionalString(record.project, "project", MAX_META_LEN);
+    if (!project.ok) return project;
+    patch.project = project.value;
+  }
+
+  if (record.revoked !== undefined) {
+    if (typeof record.revoked !== "boolean") {
+      return { ok: false, error: "revoked must be a boolean" };
+    }
+    patch.revokedAt = record.revoked ? nowMs : null;
   }
 
   return { ok: true, value: patch };

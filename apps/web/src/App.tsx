@@ -18,6 +18,7 @@ import {
   saveConnection,
   sendTestItem,
 } from "./api.js";
+import { BotsDialog } from "./components/BotsDialog.js";
 import { ConnectDialog } from "./components/ConnectDialog.js";
 import { ContextPeekDialog } from "./components/ContextPeekDialog.js";
 import { QueueItemRow } from "./components/QueueItemRow.js";
@@ -36,6 +37,7 @@ export function App() {
   const [activeIndex, setActiveIndex] = useState(0);
   const [peekItem, setPeekItem] = useState<AttnItem | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
+  const [botsOpen, setBotsOpen] = useState(false);
   const [undoItem, setUndoItem] = useState<{ item: AttnItem; prevStatus: AttnStatus } | null>(null);
 
   const etagRef = useRef<string | undefined>(undefined);
@@ -173,7 +175,7 @@ export function App() {
     [config, refresh]
   );
 
-  const modalOpen = Boolean(peekItem) || connectOpen;
+  const modalOpen = Boolean(peekItem) || connectOpen || botsOpen;
   const activeItem = items[activeIndex] ?? null;
 
   // Keyboard shortcuts via @ui-sdk/react/shortcuts
@@ -274,6 +276,13 @@ export function App() {
           <button
             type="button"
             className="icon-btn"
+            onClick={() => setBotsOpen(true)}
+          >
+            Bots
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
             onClick={() => setConnectOpen(true)}
           >
             Connect
@@ -357,6 +366,12 @@ export function App() {
         onOpenLink={handleOpenLink}
         onToggleDone={handleToggleDone}
         onDelete={handleDelete}
+      />
+
+      <BotsDialog
+        open={botsOpen}
+        onOpenChange={setBotsOpen}
+        config={config}
       />
 
       <ConnectDialog

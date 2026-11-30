@@ -1,7 +1,17 @@
-import type { AttnItem, ListItemsFilter, QueueStore, UpdateItemInput } from "./types.js";
+import type {
+  AttnAgent,
+  AttnInvite,
+  AttnItem,
+  ListItemsFilter,
+  QueueStore,
+  UpdateAgentInput,
+  UpdateItemInput,
+} from "./types.js";
 
 export class MemoryQueueStore implements QueueStore {
   private items = new Map<string, AttnItem>();
+  private agents = new Map<string, AttnAgent>();
+  private invites = new Map<string, AttnInvite>();
   private version = 1;
 
   constructor(seed: AttnItem[] = []) {
@@ -79,5 +89,103 @@ export class MemoryQueueStore implements QueueStore {
 
   async getVersion(): Promise<string> {
     return `mem-${this.version}-${this.items.size}`;
+  }
+
+  // Agents
+  async createAgent(agent: AttnAgent): Promise<AttnAgent> {
+    const copy = { ...agent };
+    this.agents.set(copy.id, copy);
+    return copy;
+  }
+
+  async getAgent(id: string): Promise<AttnAgent | null> {
+    const found = this.agents.get(id);
+    return found ? { ...found } : null;
+  }
+
+  async getAgentByTokenHash(tokenHash: string): Promise<AttnAgent | null> {
+    for (const agent of this.agents.values()) {
+      if (agent.tokenHash === tokenHash) return { ...agent };
+    }
+    return null;
+  }
+
+  async listAgents(): Promise<AttnAgent[]> {
+    return Array.from(this.agents.values())
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((a) => ({ ...a }));
+  }
+
+  async updateAgent(id: string, patch: UpdateAgentInput, updatedAt: number): Promise<AttnAgent | null> {
+    const existing = this.agents.get(id);
+    if (!existing) return null;
+    const next: AttnAgent = {
+      ...existing,
+      ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.role !== undefined ? { role: patch.role } : {}),
+      ...(patch.project !== undefined ? { project: patch.project } : {}),
+      ...(patch.revokedAt !== undefined ? { revokedAt: patch.revokedAt } : {}),
+      updatedAt,
+    };
+    this.agents.set(id, next);
+    return { ...next };
+  }
+
+  async touchAgentLastUsed(id: string, usedAt: number): Promise<void> {
+    const existing = this.agents.get(id);
+    if (existing) {
+      this.agents.set(id, { ...existing, lastUsedAt: usedAt });
+    }
+  }
+
+  async deleteAgent(id: string): Promise<boolean> {
+    return this.agents.delete(id);
+  }
+
+  // Invites
+  async createInvite(invite: AttnInvite): Promise<AttnInvite> {
+    const copy = { ...invite };
+    this.invites.set(copy.id, copy);
+    return copy;
+  }
+
+  async listActiveInvites(nowMs: number): Promise<AttnInvite[]> {
+    return Array.from(this.invites.values())
+      .filter((inv) => inv.claimedAt === null && inv.expiresAt > nowMs)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((inv) => ({ ...inv }));
+  }
+
+  async claimInviteByCodeHash(
+    codeHash: string,
+    agentTemplate: AttnAgent,
+    claimedAt: number
+  ): Promise<{ invite: AttnInvite; agent: AttnAgent } | null> {
+    for (const [id, invite] of this.invites) {
+      if (invite.codeHash === codeHash) {
+        if (invite.claimedAt !== null || invite.expiresAt <= claimedAt) {
+          return null;
+        }
+        const agent: AttnAgent = {
+          ...agentTemplate,
+          name: invite.name,
+          role: invite.role,
+          project: invite.project,
+        };
+        const claimedInvite: AttnInvite = {
+          ...invite,
+          claimedAt,
+          agentId: agent.id,
+        };
+        this.invites.set(id, claimedInvite);
+        this.agents.set(agent.id, agent);
+        return { invite: { ...claimedInvite }, agent: { ...agent } };
+      }
+    }
+    return null;
+  }
+
+  async deleteInvite(id: string): Promise<boolean> {
+    return this.invites.delete(id);
   }
 }

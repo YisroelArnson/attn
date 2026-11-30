@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Tiny zero-dependency helper to push an item to attn.
+# Reads ATTN_URL (or ~/.config/attn/url) and optional ATTN_TOKEN (or ~/.config/attn/token).
 # Usage:
-#   ATTN_URL="https://your-attn.workers.dev/api/in/<key>" \
-#     ./attn-send.sh "Build green — PR #42 ready" \
-#       --kind update \
-#       --source claude-code \
-#       --project my-app \
-#       --url "https://github.com/org/repo/pull/42" \
-#       --context "All 24 tests passed.\nNext: merge when approved."
+#   ./attn-send.sh "Build green — PR #42 ready" \
+#     --kind update \
+#     --source claude-code \
+#     --project my-app \
+#     --url "https://github.com/org/repo/pull/42" \
+#     --context "All 24 tests passed.\nNext: merge when approved."
 set -euo pipefail
 
 URL="${ATTN_URL:-}"
@@ -17,6 +17,11 @@ fi
 if [[ -z "$URL" ]]; then
   echo "error: set ATTN_URL or write it to ~/.config/attn/url" >&2
   exit 1
+fi
+
+TOKEN="${ATTN_TOKEN:-}"
+if [[ -z "$TOKEN" && -f "$HOME/.config/attn/token" ]]; then
+  TOKEN="$(tr -d '[:space:]' < "$HOME/.config/attn/token")"
 fi
 
 TEXT="${1:-}"
@@ -64,7 +69,13 @@ PAYLOAD="$(
   '
 )"
 
+AUTH_ARGS=()
+if [[ -n "$TOKEN" ]]; then
+  AUTH_ARGS=(-H "Authorization: Bearer $TOKEN")
+fi
+
 curl -sS --fail-with-body -X POST "$URL" \
+  "${AUTH_ARGS[@]}" \
   -H "Content-Type: application/json" \
   -d "$PAYLOAD"
 echo

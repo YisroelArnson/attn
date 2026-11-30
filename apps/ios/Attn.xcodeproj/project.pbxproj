@@ -16,6 +16,7 @@
 		A10000070000000000000001 /* ContextPeekView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000070000000000000001 /* ContextPeekView.swift */; };
 		A10000080000000000000001 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000080000000000000001 /* SettingsView.swift */; };
 		A10000090000000000000001 /* QRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000090000000000000001 /* QRScannerView.swift */; };
+		A10000110000000000000001 /* AgentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000120000000000000001 /* AgentsView.swift */; };
 		A10000100000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000100000000000000001 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -30,6 +31,7 @@
 		A20000070000000000000001 /* ContextPeekView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextPeekView.swift; sourceTree = "<group>"; };
 		A20000080000000000000001 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A20000090000000000000001 /* QRScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScannerView.swift; sourceTree = "<group>"; };
+		A20000120000000000000001 /* AgentsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentsView.swift; sourceTree = "<group>"; };
 		A20000100000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A20000110000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -91,6 +93,7 @@
 				A20000070000000000000001 /* ContextPeekView.swift */,
 				A20000080000000000000001 /* SettingsView.swift */,
 				A20000090000000000000001 /* QRScannerView.swift */,
+				A20000120000000000000001 /* AgentsView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -181,6 +184,7 @@
 				A10000070000000000000001 /* ContextPeekView.swift in Sources */,
 				A10000080000000000000001 /* SettingsView.swift in Sources */,
 				A10000090000000000000001 /* QRScannerView.swift in Sources */,
+				A10000110000000000000001 /* AgentsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

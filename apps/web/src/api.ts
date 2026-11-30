@@ -1,5 +1,43 @@
 export type AttnKind = "update" | "question";
 export type AttnStatus = "open" | "done";
+export type AgentRole = "write" | "read_own" | "read_all" | "admin";
+
+export const AGENT_ROLE_OPTIONS: Array<{ value: AgentRole; label: string; hint: string }> = [
+  { value: "write", label: "Write only", hint: "Can post items; cannot read anything" },
+  { value: "read_own", label: "Write + Read own", hint: "Can post and read back only its own items" },
+  { value: "read_all", label: "Write + Read all", hint: "Can post and read the full queue (read-only)" },
+  { value: "admin", label: "Full access", hint: "Can post, read all, and mark items done" },
+];
+
+export interface AttnAgent {
+  id: string;
+  name: string;
+  role: AgentRole;
+  project: string | null;
+  tokenPrefix: string;
+  revokedAt: number | null;
+  lastUsedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AttnInvite {
+  id: string;
+  name: string;
+  role: AgentRole;
+  project: string | null;
+  expiresAt: number;
+  claimedAt: number | null;
+  agentId: string | null;
+  createdAt: number;
+}
+
+export interface CreatedInviteResponse {
+  invite: AttnInvite;
+  claimUrl: string;
+  botPrompt: string;
+  localAgentPrompt: string;
+}
 
 export interface AttnItem {
   id: string;
@@ -132,6 +170,73 @@ export async function sendTestItem(config: ConnectionConfig, text: string, conte
   if (!res.ok) throw new Error(`Failed to send item (${res.status})`);
   const data = (await res.json()) as { item: AttnItem };
   return data.item;
+}
+
+export async function fetchAgents(config: ConnectionConfig): Promise<AttnAgent[]> {
+  const res = await fetch(apiUrl(config, `/api/agents`), { headers: authHeaders(config) });
+  if (res.status === 401) throw new UnauthorizedError();
+  if (!res.ok) throw new Error(`Failed to load bots (${res.status})`);
+  const data = (await res.json()) as { agents: AttnAgent[] };
+  return data.agents;
+}
+
+export async function updateAgent(
+  config: ConnectionConfig,
+  id: string,
+  patch: { role?: AgentRole; revoked?: boolean; name?: string; project?: string | null }
+): Promise<AttnAgent> {
+  const res = await fetch(apiUrl(config, `/api/agents/${encodeURIComponent(id)}`), {
+    method: "PATCH",
+    headers: authHeaders(config, { "Content-Type": "application/json" }),
+    body: JSON.stringify(patch),
+  });
+  if (res.status === 401) throw new UnauthorizedError();
+  if (!res.ok) throw new Error(`Failed to update bot (${res.status})`);
+  const data = (await res.json()) as { agent: AttnAgent };
+  return data.agent;
+}
+
+export async function deleteAgent(config: ConnectionConfig, id: string): Promise<void> {
+  const res = await fetch(apiUrl(config, `/api/agents/${encodeURIComponent(id)}`), {
+    method: "DELETE",
+    headers: authHeaders(config),
+  });
+  if (res.status === 401) throw new UnauthorizedError();
+  if (!res.ok) throw new Error(`Failed to delete bot (${res.status})`);
+}
+
+export async function fetchInvites(config: ConnectionConfig): Promise<AttnInvite[]> {
+  const res = await fetch(apiUrl(config, `/api/invites`), { headers: authHeaders(config) });
+  if (res.status === 401) throw new UnauthorizedError();
+  if (!res.ok) throw new Error(`Failed to load invites (${res.status})`);
+  const data = (await res.json()) as { invites: AttnInvite[] };
+  return data.invites;
+}
+
+export async function createInvite(
+  config: ConnectionConfig,
+  input: { name: string; role: AgentRole; project?: string; ttlMinutes?: number }
+): Promise<CreatedInviteResponse> {
+  const res = await fetch(apiUrl(config, `/api/invites`), {
+    method: "POST",
+    headers: authHeaders(config, { "Content-Type": "application/json" }),
+    body: JSON.stringify(input),
+  });
+  if (res.status === 401) throw new UnauthorizedError();
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error ?? `Failed to create invite (${res.status})`);
+  }
+  return (await res.json()) as CreatedInviteResponse;
+}
+
+export async function deleteInvite(config: ConnectionConfig, id: string): Promise<void> {
+  const res = await fetch(apiUrl(config, `/api/invites/${encodeURIComponent(id)}`), {
+    method: "DELETE",
+    headers: authHeaders(config),
+  });
+  if (res.status === 401) throw new UnauthorizedError();
+  if (!res.ok) throw new Error(`Failed to cancel invite (${res.status})`);
 }
 
 export function resolveOpenUrl(rawUrl: string): string {

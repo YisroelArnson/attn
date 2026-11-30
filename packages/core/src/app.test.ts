@@ -129,4 +129,141 @@ describe("attn core API", () => {
     });
     assert.equal(ok.status, 201);
   });
+
+  it("supports one-time invite links, live permission changes, and bot revocation", async () => {
+    const store = new MemoryQueueStore();
+    const app = createAttnApp({
+      store,
+      auth: { ownerToken: "owner-secret", writeKey: "static-write" },
+    });
+
+    // Seed an item from another agent first
+    await app.request("/api/in/static-write", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Other agent item", source: "codex" }),
+    });
+
+    // 1. Owner creates a one-time invite for grokbot with write-only permission
+    const invRes = await app.request("http://attn.local/api/invites", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer owner-secret",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ name: "grokbot", role: "write", project: "research" }),
+    });
+    assert.equal(invRes.status, 201);
+    const invBody = (await invRes.json()) as {
+      claimUrl: string;
+      botPrompt: string;
+      localAgentPrompt: string;
+    };
+    assert.ok(invBody.claimUrl.includes("/api/claim/"));
+    assert.ok(invBody.localAgentPrompt.includes("npx -y skills add YisroelArnson/attn"));
+
+    // 2. Bot claims the invite (JSON format)
+    const claimPath = new URL(invBody.claimUrl).pathname;
+    const claimRes = await app.request(`http://attn.local${claimPath}?format=json`);
+    assert.equal(claimRes.status, 200);
+    const claimed = (await claimRes.json()) as {
+      token: string;
+      agent: { id: string; name: string; role: string };
+      instructions: string;
+    };
+    assert.ok(claimed.token.startsWith("attn_bot_"));
+    assert.equal(claimed.agent.name, "grokbot");
+    assert.equal(claimed.agent.role, "write");
+    assert.ok(claimed.instructions.includes(claimed.token));
+
+    // 3. Second claim must fail (410 Gone — burned!)
+    const secondClaim = await app.request(`http://attn.local${claimPath}`);
+    assert.equal(secondClaim.status, 410);
+
+    // 4. Write-only bot can POST, cannot READ
+    const postItem = await app.request("/api/items", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${claimed.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ text: "Grokbot report ready" }),
+    });
+    assert.equal(postItem.status, 201);
+    const posted = (await postItem.json()) as { item: { id: string; agentId: string; source: string; project: string } };
+    assert.equal(posted.item.agentId, claimed.agent.id);
+    assert.equal(posted.item.source, "grokbot");
+    assert.equal(posted.item.project, "research");
+
+    const blockedRead = await app.request("/api/agent/items", {
+      headers: { Authorization: `Bearer ${claimed.token}` },
+    });
+    assert.equal(blockedRead.status, 403);
+
+    // 5. Owner upgrades grokbot live to read_own
+    const upgradeOwn = await app.request(`/api/agents/${claimed.agent.id}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: "Bearer owner-secret",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ role: "read_own" }),
+    });
+    assert.equal(upgradeOwn.status, 200);
+
+    const readOwn = await app.request("/api/agent/items", {
+      headers: { Authorization: `Bearer ${claimed.token}` },
+    });
+    assert.equal(readOwn.status, 200);
+    const ownItems = (await readOwn.json()) as { items: Array<{ id: string }> };
+    assert.equal(ownItems.items.length, 1);
+    assert.equal(ownItems.items[0]!.id, posted.item.id);
+
+    // 6. Owner upgrades grokbot to read_all (sees both items, still cannot PATCH done)
+    await app.request(`/api/agents/${claimed.agent.id}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: "Bearer owner-secret",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ role: "read_all" }),
+    });
+    const readAll = await app.request("/api/items", {
+      headers: { Authorization: `Bearer ${claimed.token}` },
+    });
+    assert.equal(readAll.status, 200);
+    const allItems = (await readAll.json()) as { items: Array<{ id: string }> };
+    assert.equal(allItems.items.length, 2);
+
+    const forbiddenPatch = await app.request(`/api/items/${posted.item.id}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${claimed.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ status: "done" }),
+    });
+    assert.equal(forbiddenPatch.status, 403);
+
+    // 7. Owner revokes grokbot — immediately blocked (403)
+    const revoke = await app.request(`/api/agents/${claimed.agent.id}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: "Bearer owner-secret",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ revoked: true }),
+    });
+    assert.equal(revoke.status, 200);
+
+    const revokedPost = await app.request("/api/items", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${claimed.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ text: "Should fail" }),
+    });
+    assert.equal(revokedPost.status, 403);
+  });
 });
