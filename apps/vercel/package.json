@@ -1,0 +1,19 @@
+{
+  "name": "@attn/vercel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/copy-web.mjs && tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@attn/core": "*",
+    "@libsql/client": "^0.15.4",
+    "@neondatabase/serverless": "^1.0.0",
+    "hono": "^4.13.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0"
+  }
+}

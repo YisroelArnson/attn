@@ -1,0 +1,233 @@
+import Foundation
+import Observation
+
+enum AttnClientError: LocalizedError {
+    case missingServerURL
+    case invalidURL
+    case unauthorized
+    case httpStatus(Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .missingServerURL:
+            "Set your attn server URL in Settings or scan the QR code from the web app."
+        case .invalidURL:
+            "Server URL is not valid."
+        case .unauthorized:
+            "Unauthorized — check your Owner Token in Settings."
+        case .httpStatus(let code):
+            "Server returned HTTP \(code)."
+        }
+    }
+}
+
+@MainActor
+@Observable
+final class AttnStore {
+    var serverURL: String {
+        didSet {
+            let clean = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            if clean != serverURL {
+                serverURL = clean
+                return
+            }
+            UserDefaults.standard.set(clean, forKey: "attn.serverURL")
+            etag = nil
+        }
+    }
+
+    var ownerToken: String {
+        didSet {
+            KeychainStore.saveToken(ownerToken)
+            etag = nil
+        }
+    }
+
+    var selectedStatus: AttnStatus = .open
+    var items: [AttnItem] = []
+    var isLoading = false
+    var errorMessage: String?
+    var undoCandidate: (item: AttnItem, previousStatus: AttnStatus)?
+
+    private var etag: String?
+    private var undoTask: Task<Void, Never>?
+
+    init() {
+        self.serverURL = UserDefaults.standard.string(forKey: "attn.serverURL") ?? ""
+        self.ownerToken = KeychainStore.loadToken()
+    }
+
+    var isConfigured: Bool {
+        !serverURL.isEmpty
+    }
+
+    func applyPairingURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "attn",
+              url.host?.lowercased() == "connect",
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else {
+            return false
+        }
+        if let rawURL = components.queryItems?.first(where: { $0.name == "url" })?.value,
+           !rawURL.isEmpty {
+            serverURL = rawURL
+        }
+        if let token = components.queryItems?.first(where: { $0.name == "token" })?.value {
+            ownerToken = token
+        }
+        errorMessage = nil
+        return isConfigured
+    }
+
+    func refresh(force: Bool = false) async {
+        guard isConfigured else {
+            items = []
+            return
+        }
+        if force {
+            etag = nil
+        }
+        if items.isEmpty {
+            isLoading = true
+        }
+        defer { isLoading = false }
+
+        do {
+            guard let url = URL(string: "\(serverURL)/api/items?status=\(selectedStatus.rawValue)&limit=100") else {
+                throw AttnClientError.invalidURL
+            }
+            var request = URLRequest(url: url)
+            request.httpMethod = "GET"
+            request.timeoutInterval = 12
+            if !ownerToken.isEmpty {
+                request.setValue("Bearer \(ownerToken)", forHTTPHeaderField: "Authorization")
+            }
+            if let etag, !force {
+                request.setValue(etag, forHTTPHeaderField: "If-None-Match")
+            }
+
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else { return }
+
+            if http.statusCode == 304 {
+                errorMessage = nil
+                return
+            }
+            if http.statusCode == 401 {
+                throw AttnClientError.unauthorized
+            }
+            guard (200...299).contains(http.statusCode) else {
+                throw AttnClientError.httpStatus(http.statusCode)
+            }
+
+            let decoded = try JSONDecoder().decode(ItemsResponse.self, from: data)
+            self.items = decoded.items
+            self.etag = http.value(forHTTPHeaderField: "ETag")
+            self.errorMessage = nil
+        } catch is CancellationError {
+            // ignore task cancellation
+        } catch {
+            self.errorMessage = error.localizedDescription
+        }
+    }
+
+    func markSeen(_ item: AttnItem) {
+        guard item.seenAt == nil else { return }
+        let nowMs = Date().timeIntervalSince1970 * 1000.0
+        if let idx = items.firstIndex(where: { $0.id == item.id }) {
+            items[idx].seenAt = nowMs
+        }
+        Task {
+            try? await sendPatch(id: item.id, body: ["seenAt": nowMs])
+        }
+    }
+
+    func toggleStatus(_ item: AttnItem) {
+        let nextStatus: AttnStatus = item.status == .open ? .done : .open
+        let previousStatus = item.status
+        items.removeAll { $0.id == item.id }
+        etag = nil
+        scheduleUndo(item: item, previousStatus: previousStatus)
+
+        Task {
+            do {
+                try await sendPatch(id: item.id, body: ["status": nextStatus.rawValue])
+            } catch {
+                self.errorMessage = error.localizedDescription
+                await refresh(force: true)
+            }
+        }
+    }
+
+    func undoLastToggle() {
+        guard let candidate = undoCandidate else { return }
+        undoCandidate = nil
+        undoTask?.cancel()
+        etag = nil
+
+        Task {
+            do {
+                try await sendPatch(id: candidate.item.id, body: ["status": candidate.previousStatus.rawValue])
+                await refresh(force: true)
+            } catch {
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func delete(_ item: AttnItem) {
+        items.removeAll { $0.id == item.id }
+        etag = nil
+
+        Task {
+            do {
+                guard let url = URL(string: "\(serverURL)/api/items/\(item.id)") else { return }
+                var request = URLRequest(url: url)
+                request.httpMethod = "DELETE"
+                if !ownerToken.isEmpty {
+                    request.setValue("Bearer \(ownerToken)", forHTTPHeaderField: "Authorization")
+                }
+                let (_, response) = try await URLSession.shared.data(for: request)
+                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    throw AttnClientError.httpStatus(http.statusCode)
+                }
+            } catch {
+                self.errorMessage = error.localizedDescription
+                await refresh(force: true)
+            }
+        }
+    }
+
+    private func scheduleUndo(item: AttnItem, previousStatus: AttnStatus) {
+        undoTask?.cancel()
+        undoCandidate = (item, previousStatus)
+        undoTask = Task {
+            try? await Task.sleep(for: .seconds(4.5))
+            if !Task.isCancelled {
+                undoCandidate = nil
+            }
+        }
+    }
+
+    private func sendPatch(id: String, body: [String: Any]) async throws {
+        guard let url = URL(string: "\(serverURL)/api/items/\(id)") else {
+            throw AttnClientError.invalidURL
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "PATCH"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !ownerToken.isEmpty {
+            request.setValue("Bearer \(ownerToken)", forHTTPHeaderField: "Authorization")
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (_, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse {
+            if http.statusCode == 401 { throw AttnClientError.unauthorized }
+            guard (200...299).contains(http.statusCode) else {
+                throw AttnClientError.httpStatus(http.statusCode)
+            }
+        }
+    }
+}

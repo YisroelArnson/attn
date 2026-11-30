@@ -1,0 +1,24 @@
+{
+  "name": "attn-monorepo",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/local",
+    "apps/cloudflare",
+    "apps/vercel",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@attn/local",
+    "dev:web": "npm run dev --workspace=@attn/web",
+    "dev:cf": "npm run dev --workspace=@attn/cloudflare",
+    "build": "npm run build --workspace=@attn/core && npm run build --workspace=@attn/web && npm run build --workspace=@attn/local && npm run build --workspace=@attn/cloudflare && npm run build --workspace=@attn/vercel",
+    "typecheck": "npm run typecheck --workspace=@attn/core && npm run typecheck --workspace=@attn/web && npm run typecheck --workspace=@attn/local && npm run typecheck --workspace=@attn/cloudflare && npm run typecheck --workspace=@attn/vercel",
+    "test": "npm run test --workspace=@attn/core"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3",
+    "tsx": "^4.19.3"
+  }
+}
