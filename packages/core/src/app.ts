@@ -67,7 +67,7 @@ function buildClaimMarkdown(opts: {
   const lines: string[] = [
     `# attn — Bot Credentials Claimed (${agent.name})`,
     ``,
-    `This one-time invite link is now **burned** and cannot be used again. Save the bearer token below securely.`,
+    `> **IMPORTANT — PERSIST THIS NOW:** This one-time invite link is now **burned** and cannot be fetched again. Save your token and install/save this as a reusable \`attn\` skill (or into your persistent memory) right away before continuing.`,
     ``,
     `- **Bot name:** \`${agent.name}\``,
     `- **Bot ID:** \`${agent.id}\``,
@@ -78,9 +78,35 @@ function buildClaimMarkdown(opts: {
     ``,
     `---`,
     ``,
-    `## 1. Post an update or question (\`POST ${baseUrl}/api/items\`)`,
+    `## 1. Save as a Persistent Skill & Store Credentials`,
     ``,
-    `Send a message whenever you hit a meaningful milestone, finish a task, or need a quick human decision:`,
+    `### Option A: Local coding agents (Claude Code, Codex, Gemini, Cursor)`,
+    `Run this once to save your credentials (never commit tokens to git) and install the \`attn\` skill across all local agents:`,
+    ``,
+    "```bash",
+    `mkdir -p ~/.config/attn ~/.local/bin && chmod 700 ~/.config/attn`,
+    `printf '%s' "${baseUrl}/api/items" > ~/.config/attn/url`,
+    `printf '%s' "${token}" > ~/.config/attn/token`,
+    `chmod 600 ~/.config/attn/url ~/.config/attn/token`,
+    `npx -y skills add YisroelArnson/attn -g -a claude-code -a codex -a gemini-cli -a cursor -y`,
+    `ln -sf ~/.agents/skills/attn/scripts/attn-send.sh ~/.local/bin/attn-send`,
+    "```",
+    ``,
+    `### Option B: Agents with a custom skills directory (e.g. Grokbot / OpenClaw / VPS without \`npx\`)`,
+    `1. Save your credentials securely (e.g. \`~/.config/attn/url\` and \`~/.config/attn/token\` with \`chmod 600\`, or your agent's secret/memory store).`,
+    `2. Save a new skill file named \`attn/SKILL.md\` in your skills directory (or fetch the latest directly from \`https://raw.githubusercontent.com/YisroelArnson/attn/main/skills/attn/SKILL.md\`) with:`,
+    `   - **name:** \`attn\``,
+    `   - **description:** Send concise status updates or attention-needed questions to the user's attn queue whenever finishing a meaningful milestone, hitting a blocker, or needing a quick human decision.`,
+    `   - **instructions:** the API endpoints and formatting rules below.`,
+    ``,
+    `### Option C: Memory-only bots (no filesystem)`,
+    `Store the **Base URL**, **Bearer Token**, **Permission level**, and the endpoint rules below into your persistent long-term memory right now so you can ping the user's \`attn\` queue in future sessions.`,
+    ``,
+    `---`,
+    ``,
+    `## 2. Post an Update or Question (\`POST ${baseUrl}/api/items\`)`,
+    ``,
+    `Send a message whenever you finish a meaningful milestone, hit a blocker, or need a quick human decision (don't spam minor tool steps):`,
     ``,
     "```bash",
     `curl -sS -X POST "${baseUrl}/api/items" \\`,
@@ -98,7 +124,7 @@ function buildClaimMarkdown(opts: {
   if (canReadOwn) {
     lines.push(
       ``,
-      `## 2. Read back your own items (\`GET ${baseUrl}/api/agent/items\`)`,
+      `## 3. Read Back Your Own Items (\`GET ${baseUrl}/api/agent/items\`)`,
       ``,
       `Your token is scoped to read **only items created by \`${agent.name}\`** (\`${agent.id}\`):`,
       ``,
@@ -110,7 +136,7 @@ function buildClaimMarkdown(opts: {
   } else if (canReadAll) {
     lines.push(
       ``,
-      `## 2. Read the attention queue (\`GET ${baseUrl}/api/items\`)`,
+      `## 3. Read the Attention Queue (\`GET ${baseUrl}/api/items\`)`,
       ``,
       "```bash",
       `curl -sS "${baseUrl}/api/items?status=open" \\`,
@@ -124,7 +150,7 @@ function buildClaimMarkdown(opts: {
   if (canAdmin) {
     lines.push(
       ``,
-      `## 3. Mark items done / reopen (\`PATCH ${baseUrl}/api/items/<id>\`)`,
+      `## 4. Mark Items Done / Reopen (\`PATCH ${baseUrl}/api/items/<id>\`)`,
       ``,
       "```bash",
       `curl -sS -X PATCH "${baseUrl}/api/items/<id>" \\`,
@@ -139,19 +165,7 @@ function buildClaimMarkdown(opts: {
     ``,
     `---`,
     ``,
-    `## Local Machine Setup (Claude Code, Codex, Gemini, Cursor)`,
-    ``,
-    `If you are running on the user's computer/VPS, save these credentials locally and install the skill:`,
-    ``,
-    "```bash",
-    `mkdir -p ~/.config/attn && chmod 700 ~/.config/attn`,
-    `printf '%s' "${baseUrl}/api/items" > ~/.config/attn/url`,
-    `printf '%s' "${token}" > ~/.config/attn/token`,
-    `chmod 600 ~/.config/attn/url ~/.config/attn/token`,
-    `npx -y skills add YisroelArnson/attn -g -y`,
-    "```",
-    ``,
-    `Permissions can be adjusted or revoked at any time from the user's **attn** app.`
+    `After saving your credentials and skill, send one quick confirmation ping to \`POST ${baseUrl}/api/items\` so the user sees \`${agent.name}\` connected in their app. Permissions can be adjusted or revoked anytime from **attn**.`
   );
 
   return lines.join("\n") + "\n";
@@ -449,13 +463,13 @@ export function createAttnApp(options: CreateAttnAppOptions) {
     const baseUrl = `${reqUrl.protocol}//${reqUrl.host}`;
     const claimUrl = `${baseUrl}/api/claim/${rawCode}`;
 
-    const botPrompt = `Fetch ${claimUrl} to claim your one-time attn queue credentials and instructions.`;
+    const botPrompt = `Fetch ${claimUrl} (one-time invite link) to claim your attn queue credentials, save it as a persistent skill/memory, and send a confirmation ping.`;
     const localAgentPrompt = [
       `Set up my attn attention queue on this machine:`,
-      `1. Fetch ${claimUrl} (one-time invite link) to get my scoped token and endpoint.`,
+      `1. Fetch ${claimUrl} (one-time invite link) to claim my scoped token and endpoint.`,
       `2. Save the endpoint to ~/.config/attn/url and token to ~/.config/attn/token (chmod 600).`,
-      `3. Run \`npx -y skills add YisroelArnson/attn -g -y\` to install the attn skill for Claude Code, Codex, Gemini, and Cursor.`,
-      `4. Send a quick test ping to verify it works.`,
+      `3. Run \`npx -y skills add YisroelArnson/attn -g -a claude-code -a codex -a gemini-cli -a cursor -y\` to install the attn skill across all local agents.`,
+      `4. Send a quick confirmation ping so I see it connected.`,
     ].join("\n");
 
     return c.json(
