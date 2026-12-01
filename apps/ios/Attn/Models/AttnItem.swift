@@ -230,7 +230,7 @@ struct AttnAgent: Identifiable, Codable, Hashable, Sendable {
     var isRevoked: Bool { revokedAt != nil }
 
     var lastActiveLabel: String {
-        guard let lastUsedAt else { return "Never used" }
+        guard let lastUsedAt else { return "Connected" }
         let seconds = max(0, Int(Date().timeIntervalSince(Date(timeIntervalSince1970: lastUsedAt / 1000.0))))
         if seconds < 45 { return "Active now" }
         let minutes = seconds / 60

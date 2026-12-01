@@ -12,6 +12,7 @@ struct QueueView: View {
     @State private var showArchived = false
     @State private var showAgents = false
     @State private var showSettings = false
+    @State private var peekItem: AttnItem?
     /// Re-evaluates snooze expiry and relative times while the app stays open.
     @State private var clock = Date()
 
@@ -42,6 +43,20 @@ struct QueueView: View {
         }
         .sheet(isPresented: $showSettings) {
             SettingsView(store: store)
+        }
+        .sheet(item: $peekItem) { item in
+            ContextPeekSheet(
+                item: item,
+                agentName: store.agentName(for: item),
+                haptics: store.haptics,
+                onOpenSession: { openItemURL(item) },
+                onTogglePin: { store.togglePin(item) },
+                onSnooze: { minutes in store.snooze(item, minutes: minutes) },
+                onToggleArchive: { store.toggleStatus(item) }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .presentationBackground(DS.Color.container)
         }
         .task(id: store.serverURL) {
             await store.refresh(force: true)
@@ -142,6 +157,7 @@ struct QueueView: View {
                 agentName: store.agentName(for: item),
                 haptics: store.haptics,
                 onTap: { handleTap(item) },
+                onPeek: { peekItem = item },
                 onOpenSession: { openItemURL(item) },
                 onArchive: { store.toggleStatus(item) },
                 onTogglePin: { store.togglePin(item) },
@@ -187,10 +203,10 @@ struct QueueView: View {
                 ))
             }
             for (index, group) in groups.enumerated() {
-                let gap = index == 0 ? DS.Space.xs : DS.Space.groupGap
+                let gap: CGFloat = index == 0 ? 0 : DS.Space.xl
                 if density == .comfortable, let project = group.project {
                     entries.append(.groupLabel(id: "group-\(key)-\(group.id)", title: project, topPadding: gap))
-                } else {
+                } else if gap > 0 {
                     entries.append(.spacer(id: "gap-\(key)-\(group.id)", height: gap))
                 }
                 for item in group.items {
@@ -281,7 +297,7 @@ struct QueueView: View {
         if item.parsedURL != nil {
             openItemURL(item)
         } else {
-            store.showNotice("No session link. Press and hold for details.")
+            peekItem = item
         }
     }
 
@@ -317,11 +333,15 @@ private enum QueueEntry: Identifiable {
         }
     }
 
-    /// Labels carry their gap as top inset; rows get none so swipe buttons match the row's height.
+    /// Labels carry their gap as top/bottom insets for clear proximity: section → 10pt → group → 4pt → row.
     var insets: EdgeInsets {
         switch self {
-        case .sectionLabel(_, _, let top), .groupLabel(_, _, let top), .archivedToggle(_, let top):
-            EdgeInsets(top: top, leading: DS.Space.gutter, bottom: DS.Space.xs, trailing: DS.Space.gutter)
+        case .sectionLabel(_, _, let top):
+            EdgeInsets(top: top, leading: DS.Space.gutter, bottom: 10, trailing: DS.Space.gutter)
+        case .groupLabel(_, _, let top):
+            EdgeInsets(top: top, leading: DS.Space.gutter, bottom: 0, trailing: DS.Space.gutter)
+        case .archivedToggle(_, let top):
+            EdgeInsets(top: top, leading: DS.Space.gutter, bottom: DS.Space.sm, trailing: DS.Space.gutter)
         case .emptyState:
             EdgeInsets(top: DS.Space.sm, leading: DS.Space.gutter, bottom: DS.Space.sm, trailing: DS.Space.gutter)
         case .spacer:

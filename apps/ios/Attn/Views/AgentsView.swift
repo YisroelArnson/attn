@@ -24,102 +24,118 @@ struct AgentsView: View {
                         }
                     }
 
-                    // 1. One-tap agent onboarding
+                    // 1. One-tap agent onboarding (replaces itself in place once invite is ready)
                     Section {
-                        Text("Single-use invite with Standard access. Paste into any agent — it names itself.")
-                            .font(DS.Font.caption)
-                            .foregroundStyle(DS.Color.fg2)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        Button {
-                            Task { await createAndCopyInvite() }
-                        } label: {
-                            ZStack {
-                                Label(
-                                    copiedLabel == "fresh" ? "Copied setup prompt" : "Copy setup prompt",
-                                    systemImage: copiedLabel == "fresh" ? "checkmark" : "doc.on.doc"
-                                )
-                                .opacity(isCreating ? 0 : 1)
-                                if isCreating {
-                                    ProgressView()
-                                        .controlSize(.mini)
-                                        .tint(DS.Color.onAccent)
+                        if let created = createdInvite {
+                            VStack(alignment: .leading, spacing: DS.Space.md) {
+                                VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                                    Text("Setup prompt copied")
+                                        .font(DS.Font.heading)
+                                        .foregroundStyle(DS.Color.fg1)
+                                    Text("Single use · expires in 15 min · paste into any agent")
+                                        .font(DS.Font.caption)
+                                        .foregroundStyle(DS.Color.fg2)
                                 }
-                            }
-                        }
-                        .buttonStyle(DSButtonStyle(variant: .primary, fullWidth: true))
-                        .disabled(isCreating)
-                    } header: {
-                        Text("Connect a new agent").dsLabel()
-                    }
 
-                    // 2. Ready Invite Card
-                    if let created = createdInvite {
-                        Section {
-                            VStack(alignment: .leading, spacing: DS.Space.xs) {
-                                Text("Single use · Standard access · expires in 15 min")
-                                    .font(DS.Font.caption)
-                                    .foregroundStyle(DS.Color.fg2)
                                 Text(created.claimUrl)
                                     .font(DS.Font.mono)
                                     .foregroundStyle(DS.Color.fg2)
+                                    .lineLimit(2)
                                     .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(DS.Space.md)
+                                    .background(DS.Color.raised, in: DS.Radius.shape(DS.Radius.sm))
+
+                                HStack(spacing: DS.Space.sm) {
+                                    Button {
+                                        copy(created.prompt, label: "prompt")
+                                    } label: {
+                                        Label(
+                                            copiedLabel == "prompt" ? "Copied" : "Copy prompt",
+                                            systemImage: copiedLabel == "prompt" ? "checkmark" : "doc.on.doc"
+                                        )
+                                    }
+                                    .buttonStyle(DSButtonStyle(variant: .primary))
+
+                                    ShareLink(item: created.prompt) {
+                                        Image(systemName: "square.and.arrow.up")
+                                            .font(DS.Font.icon)
+                                            .foregroundStyle(DS.Color.fg2)
+                                            .frame(width: 36, height: 36)
+                                            .background(DS.Color.control, in: DS.Radius.shape(DS.Radius.sm))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Share setup prompt")
+
+                                    Spacer(minLength: 0)
+
+                                    Button("Done") {
+                                        createdInvite = nil
+                                    }
+                                    .font(DS.Font.control)
+                                    .foregroundStyle(DS.Color.fg2)
+                                    .buttonStyle(.plain)
+                                }
                             }
                             .padding(.vertical, DS.Space.xs)
+                        } else {
+                            VStack(alignment: .leading, spacing: DS.Space.md) {
+                                Text("Single-use invite with Standard access. Paste into any agent — it names itself.")
+                                    .font(DS.Font.caption)
+                                    .foregroundStyle(DS.Color.fg2)
+                                    .fixedSize(horizontal: false, vertical: true)
 
-                            Button {
-                                copy(created.prompt, label: "prompt")
-                            } label: {
-                                Label(
-                                    copiedLabel == "prompt" ? "Copied" : "Copy prompt again",
-                                    systemImage: copiedLabel == "prompt" ? "checkmark" : "doc.on.doc"
-                                )
-                                .font(DS.Font.bodyStrong)
-                                .foregroundStyle(DS.Color.fg1)
+                                Button {
+                                    Task { await createAndCopyInvite() }
+                                } label: {
+                                    ZStack {
+                                        Label(
+                                            copiedLabel == "fresh" ? "Copied setup prompt" : "Copy setup prompt",
+                                            systemImage: copiedLabel == "fresh" ? "checkmark" : "doc.on.doc"
+                                        )
+                                        .opacity(isCreating ? 0 : 1)
+                                        if isCreating {
+                                            ProgressView()
+                                                .controlSize(.mini)
+                                                .tint(DS.Color.onAccent)
+                                        }
+                                    }
+                                }
+                                .buttonStyle(DSButtonStyle(variant: .primary, fullWidth: true))
+                                .disabled(isCreating)
                             }
-
-                            ShareLink(item: created.prompt) {
-                                Label("Share setup prompt…", systemImage: "square.and.arrow.up")
-                                    .font(DS.Font.body)
-                                    .foregroundStyle(DS.Color.fg1)
-                            }
-
-                            Button("Dismiss") {
-                                createdInvite = nil
-                            }
-                            .font(DS.Font.body)
-                            .foregroundStyle(DS.Color.fg2)
-                        } header: {
-                            Text("Invite ready").dsLabel()
+                            .padding(.vertical, DS.Space.xs)
                         }
+                    } header: {
+                        Text(createdInvite == nil ? "Connect an agent" : "Invite ready").dsLabel()
                     }
 
-                    // 3. Pending Invites
+                    // 2. Pending Invites
                     if !store.invites.isEmpty {
                         Section {
                             ForEach(store.invites) { inv in
-                                HStack {
+                                HStack(spacing: DS.Space.md) {
                                     VStack(alignment: .leading, spacing: DS.Space.xxs) {
                                         Text(inv.name.isEmpty ? "Pending agent" : inv.name)
                                             .font(DS.Font.bodyStrong)
                                             .foregroundStyle(DS.Color.fg1)
                                         Text("\(inv.role.simpleLabel) · \(inv.minutesRemaining)m left")
                                             .font(DS.Font.caption)
-                                            .foregroundStyle(DS.Color.fg2)
+                                            .foregroundStyle(DS.Color.fg3)
                                     }
                                     Spacer()
-                                    DSDestructiveButton(title: "Cancel", confirmTitle: "Confirm cancel") {
+                                    DSDestructiveButton(title: "Cancel", confirmTitle: "Confirm?") {
                                         Task { await store.cancelInvite(inv) }
                                     }
                                     .buttonStyle(.borderless)
                                 }
                             }
                         } header: {
-                            Text("Pending invites").dsLabel()
+                            Text("Pending invites (\(store.invites.count))").dsLabel()
                         }
                     }
 
-                    // 4. Connected Agents
+                    // 3. Connected Agents
                     Section {
                         if store.agents.isEmpty {
                             Text("No agents connected yet.")
@@ -128,7 +144,7 @@ struct AgentsView: View {
                         } else {
                             ForEach(store.agents) { agent in
                                 VStack(alignment: .leading, spacing: DS.Space.sm) {
-                                    HStack(alignment: .firstTextBaseline) {
+                                    HStack(alignment: .center, spacing: DS.Space.sm) {
                                         Button {
                                             renamingAgent = agent
                                             renameDraft = agent.name
@@ -137,22 +153,17 @@ struct AgentsView: View {
                                                 Text(agent.name)
                                                     .font(DS.Font.bodyStrong)
                                                     .foregroundStyle(DS.Color.fg1)
+                                                    .lineLimit(1)
                                                 Image(systemName: "pencil")
                                                     .font(DS.Font.label)
                                                     .foregroundStyle(DS.Color.fg3)
                                             }
                                         }
                                         .buttonStyle(.plain)
+                                        .opacity(agent.isRevoked ? 0.5 : 1)
 
-                                        Spacer()
+                                        Spacer(minLength: DS.Space.sm)
 
-                                        Text(agent.isRevoked ? "Revoked" : agent.lastActiveLabel)
-                                            .font(DS.Font.mono)
-                                            .foregroundStyle(DS.Color.fg3)
-                                    }
-                                    .opacity(agent.isRevoked ? 0.5 : 1)
-
-                                    HStack(spacing: DS.Space.md) {
                                         Menu {
                                             ForEach(AgentRole.simpleChoices) { r in
                                                 Button {
@@ -174,19 +185,37 @@ struct AgentsView: View {
                                             .font(DS.Font.control)
                                             .foregroundStyle(agent.isRevoked ? DS.Color.fg3 : DS.Color.fg1)
                                             .padding(.horizontal, DS.Space.sm)
-                                            .padding(.vertical, DS.Space.xs)
+                                            .padding(.vertical, 5)
                                             .background(DS.Color.control, in: DS.Radius.shape(DS.Radius.xs))
                                         }
                                         .disabled(agent.isRevoked)
+                                    }
 
-                                        Spacer()
+                                    HStack(alignment: .center, spacing: DS.Space.md) {
+                                        HStack(spacing: DS.Space.xs) {
+                                            Text(agent.isRevoked ? "Revoked" : agent.lastActiveLabel)
+                                                .font(DS.Font.caption)
+                                                .foregroundStyle(DS.Color.fg3)
+                                            Text("·")
+                                                .font(DS.Font.caption)
+                                                .foregroundStyle(DS.Color.fg3.opacity(0.6))
+                                            Text("\(agent.tokenPrefix)…")
+                                                .font(DS.Font.mono)
+                                                .foregroundStyle(DS.Color.fg3)
+                                        }
+                                        .lineLimit(1)
+                                        .opacity(agent.isRevoked ? 0.5 : 1)
+
+                                        Spacer(minLength: DS.Space.xs)
 
                                         Button(agent.isRevoked ? "Restore" : "Revoke") {
                                             Task { await store.updateAgent(agent, revoked: !agent.isRevoked) }
                                         }
-                                        .buttonStyle(DSButtonStyle(variant: .ghost))
+                                        .font(DS.Font.control)
+                                        .foregroundStyle(DS.Color.fg2)
+                                        .buttonStyle(.borderless)
 
-                                        DSDestructiveButton(title: "Remove", confirmTitle: "Confirm remove") {
+                                        DSDestructiveButton(title: "Remove", confirmTitle: "Confirm?") {
                                             Task { await store.deleteAgent(agent) }
                                         }
                                         .buttonStyle(.borderless)

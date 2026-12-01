@@ -1,6 +1,148 @@
 import SwiftUI
 import UIKit
 
+/// Native iOS sheet for inspecting full Markdown context, code blocks, and actions.
+struct ContextPeekSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let item: AttnItem
+    let agentName: String?
+    let haptics: Haptics
+    let onOpenSession: () -> Void
+    let onTogglePin: () -> Void
+    let onSnooze: (Int?) -> Void
+    let onToggleArchive: () -> Void
+
+    @State private var showSnoozePicker = false
+    @State private var pickedSnooze: SnoozeOption?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Header: quiet eyebrow → commanding headline
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                HStack(alignment: .firstTextBaseline, spacing: DS.Space.xs) {
+                    Text(metaLine)
+                        .font(DS.Font.caption)
+                        .foregroundStyle(DS.Color.fg3)
+                        .lineLimit(1)
+                    Spacer(minLength: DS.Space.sm)
+                    Text(item.isCurrentlySnoozed ? (item.snoozeRemainingLabel ?? item.relativeTime) : item.relativeTime)
+                        .font(DS.Font.time)
+                        .foregroundStyle(DS.Color.fg3)
+                }
+
+                Text(item.text)
+                    .font(DS.Font.title)
+                    .tracking(DS.Tracking.title)
+                    .foregroundStyle(DS.Color.fg1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            .padding(.horizontal, DS.Space.xl)
+            .padding(.top, DS.Space.xxl)
+            .padding(.bottom, DS.Space.lg)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: DS.Space.md) {
+                    if let context = item.context?.trimmingCharacters(in: .whitespacesAndNewlines), !context.isEmpty {
+                        MarkdownBlocksView(source: context)
+                    } else {
+                        Text("No additional details.")
+                            .font(DS.Font.body)
+                            .foregroundStyle(DS.Color.fg3)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, DS.Space.xl)
+                .padding(.bottom, DS.Space.xl)
+            }
+            .scrollIndicators(.hidden)
+
+            // Footer: primary Open session + quiet triage actions
+            Group {
+                if showSnoozePicker {
+                    HStack(spacing: DS.Space.sm) {
+                        DSSegmentedControl(
+                            options: SnoozeOption.options(forSnoozed: item.isCurrentlySnoozed).map { ($0, $0.label) },
+                            selection: pickedSnooze,
+                            onSelect: pickSnooze
+                        )
+                        DSIconButton(systemImage: "xmark", label: "Cancel snooze") {
+                            withAnimation(DS.Motion.spring(reduceMotion)) { showSnoozePicker = false }
+                        }
+                    }
+                } else {
+                    HStack(spacing: DS.Space.xs) {
+                        if item.parsedURL != nil {
+                            Button {
+                                dismiss()
+                                onOpenSession()
+                            } label: {
+                                HStack(spacing: DS.Space.xs) {
+                                    Text("Open session")
+                                    Image(systemName: "arrow.up.forward")
+                                        .font(DS.Font.caption.weight(.semibold))
+                                }
+                            }
+                            .buttonStyle(DSButtonStyle(variant: .primary, fullWidth: true))
+                        } else {
+                            Spacer(minLength: 0)
+                        }
+
+                        if item.status == .open {
+                            DSIconButton(
+                                systemImage: item.isPinned ? "pin.slash" : "pin",
+                                label: item.isPinned ? "Unpin" : "Pin",
+                                isActive: item.isPinned
+                            ) {
+                                dismiss()
+                                onTogglePin()
+                            }
+                            if !item.isPinned {
+                                DSIconButton(systemImage: "clock", label: "Snooze", isActive: item.isCurrentlySnoozed) {
+                                    withAnimation(DS.Motion.spring(reduceMotion)) { showSnoozePicker = true }
+                                }
+                            }
+                        }
+
+                        DSIconButton(
+                            systemImage: item.status == .open ? "archivebox" : "arrow.uturn.backward",
+                            label: item.status == .open ? "Archive" : "Restore"
+                        ) {
+                            dismiss()
+                            onToggleArchive()
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, DS.Space.lg)
+            .padding(.top, DS.Space.sm)
+            .padding(.bottom, DS.Space.md)
+        }
+    }
+
+    private var metaLine: String {
+        [agentName, item.source, item.project]
+            .compactMap { $0 }
+            .reduce(into: [String]()) { acc, part in
+                if !part.isEmpty && !acc.contains(part) { acc.append(part) }
+            }
+            .joined(separator: " · ")
+    }
+
+    private func pickSnooze(_ option: SnoozeOption) {
+        guard pickedSnooze == nil else { return }
+        haptics.fire(.snoozePicked)
+        pickedSnooze = option
+        Task {
+            try? await Task.sleep(for: .milliseconds(220))
+            dismiss()
+            onSnooze(option.minutes)
+        }
+    }
+}
+
 /// Long-press peek: `container` surface, radius `lg`, no shadow, over the scrim (drawn by QueueView).
 struct ContextPeekView: View {
     let item: AttnItem

@@ -48,6 +48,7 @@ struct ItemRowView: View {
     let agentName: String?
     let haptics: Haptics
     let onTap: () -> Void
+    let onPeek: () -> Void
     let onOpenSession: () -> Void
     let onArchive: () -> Void
     let onTogglePin: () -> Void
@@ -128,7 +129,8 @@ struct ItemRowView: View {
                     .truncationMode(.tail)
             }
         }
-        .padding(.vertical, density == .compact ? DS.Space.rowVerticalCompact : DS.Space.rowVertical)
+        .padding(.top, density == .compact ? DS.Space.rowVerticalCompact : 5)
+        .padding(.bottom, density == .compact ? DS.Space.rowVerticalCompact : 7)
         .padding(.horizontal, DS.Space.rowHorizontal)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
@@ -136,6 +138,9 @@ struct ItemRowView: View {
 
     @ViewBuilder
     private var menuItems: some View {
+        Button(action: onPeek) {
+            Label("View details", systemImage: "doc.text")
+        }
         if item.parsedURL != nil {
             Button(action: onOpenSession) {
                 Label("Open session", systemImage: "arrow.up.forward.app")
