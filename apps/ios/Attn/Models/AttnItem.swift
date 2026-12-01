@@ -94,20 +94,35 @@ struct AttnItem: Identifiable, Codable, Hashable, Sendable {
 
     var contextSnippet: String? {
         guard let context else { return nil }
-        let parts = context
-            .components(separatedBy: .newlines)
-            .map { line in
-                line
-                    .trimmingCharacters(in: .whitespaces)
-                    .replacingOccurrences(of: "^[•\\-*]\\s*", with: "", options: .regularExpression)
-                    .trimmingCharacters(in: .whitespaces)
+        var prose: [String] = []
+        var codeFallback: [String] = []
+        var inFence = false
+
+        for rawLine in context.components(separatedBy: .newlines) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                inFence.toggle()
+                continue
             }
-            .filter { !$0.isEmpty }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+            let cleaned = trimmed
+                .replacingOccurrences(of: #"^(?:[•\-*]|\d+[.)]|#{1,6})\s+"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
+                .replacingOccurrences(of: #"\*\*|__|`"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+            guard !cleaned.isEmpty else { continue }
+            if inFence { codeFallback.append(cleaned) }
+            else { prose.append(cleaned) }
+        }
+
+        let lines = prose.isEmpty ? codeFallback : prose
+        guard !lines.isEmpty else { return nil }
+        return lines.enumerated().map { index, line in
+            index < lines.count - 1 && line.hasSuffix(":") ? String(line.dropLast()) : line
+        }.joined(separator: " · ")
     }
 }
 
-/// Items from the same agent session (same `url`) form a group. Items without a `url` are groups of one.
+/// Items from the same agent session (same `project` + `url`) form a group. Items without a `url` are groups of one.
 struct ItemGroup: Identifiable, Hashable, Sendable {
     let id: String
     let items: [AttnItem]
@@ -126,7 +141,7 @@ struct ItemGroup: Identifiable, Hashable, Sendable {
         for item in items {
             let key: String
             if let url = item.url?.trimmingCharacters(in: .whitespacesAndNewlines), !url.isEmpty {
-                key = "url:\(url)"
+                key = "url:\(item.project ?? "")::\(url)"
             } else {
                 key = "item:\(item.id)"
             }

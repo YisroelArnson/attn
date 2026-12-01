@@ -80,7 +80,7 @@ struct SettingsView: View {
             }
             .buttonStyle(DSButtonStyle(variant: .secondary, fullWidth: true))
 
-            Text("Open Connect in the attn web app to show a pairing QR code.")
+            Text("Open Settings → Pair iPhone in the attn web app to show a pairing QR code.")
                 .font(DS.Font.caption)
                 .foregroundStyle(DS.Color.fg2)
                 .padding(.horizontal, DS.Space.xs)

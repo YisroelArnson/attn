@@ -5,10 +5,9 @@ import {
   DialogBackdrop,
   DialogClose,
   DialogContent,
-  DialogDescription,
   DialogTitle,
 } from "@ui-sdk/react/dialog";
-import { X } from "lucide-react";
+import { ChevronRight, QrCode, X } from "lucide-react";
 import {
   type ConnectionConfig,
   type SessionStatus,
@@ -48,6 +47,7 @@ export function ConnectDialog({
   const [ownerToken, setOwnerToken] = useState(config.ownerToken);
   const [session, setSession] = useState<SessionStatus | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [showQr, setShowQr] = useState(false);
   const [saving, setSaving] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,12 +56,13 @@ export function ConnectDialog({
     if (!open) return;
     setBaseUrl(config.baseUrl);
     setOwnerToken(config.ownerToken);
+    setShowQr(false);
     setError(null);
     void fetchSession(config).then(setSession).catch(() => setSession(null));
   }, [open, config]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !showQr) return;
     const effectiveUrl = (baseUrl.trim() || window.location.origin).replace(/\/+$/, "");
     const params = new URLSearchParams({ url: effectiveUrl });
     if (ownerToken.trim()) params.set("token", ownerToken.trim());
@@ -70,7 +71,7 @@ export function ConnectDialog({
     QRCode.toDataURL(deepLink, { margin: 1, width: 320 })
       .then(setQrDataUrl)
       .catch(() => setQrDataUrl(null));
-  }, [open, baseUrl, ownerToken]);
+  }, [open, showQr, baseUrl, ownerToken]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -109,16 +110,11 @@ export function ConnectDialog({
   return (
     <Dialog open={rendered !== null} onOpenChange={onOpenChange}>
       <DialogBackdrop className="scrim" data-closing={closing || rendered === null} />
-      <DialogContent className="sheet" data-closing={closing || rendered === null}>
-        <div className="sheet-header">
-          <div>
-            <DialogTitle className="sheet-title">Settings</DialogTitle>
-            <DialogDescription className="sheet-desc">
-              Display, secure session, and iPhone pairing.
-            </DialogDescription>
-          </div>
-          <DialogClose className="icon-btn" aria-label="Close">
-            <X size={18} />
+      <DialogContent className="sheet sheet-settings" data-closing={closing || rendered === null}>
+        <div className="sheet-header settings-header">
+          <DialogTitle className="sheet-title">Settings</DialogTitle>
+          <DialogClose className="icon-btn peek-close" aria-label="Close">
+            <X size={16} />
           </DialogClose>
         </div>
 
@@ -134,15 +130,37 @@ export function ConnectDialog({
           </div>
           {session?.authenticated && session.mode === "cookie" ? (
             <div className="settings-row">
-              <span className="settings-row-label">Signed in (HttpOnly cookie)</span>
+              <span className="settings-row-label">Session</span>
               <button type="button" className="btn btn-sm btn-ghost" onClick={() => void handleSignOut()}>
                 Sign out
               </button>
             </div>
           ) : null}
+          <button
+            type="button"
+            className="settings-row settings-row-btn"
+            aria-expanded={showQr}
+            onClick={() => setShowQr((v) => !v)}
+          >
+            <span className="settings-row-label settings-row-icon-label">
+              <QrCode size={15} aria-hidden="true" />
+              <span>Pair iPhone</span>
+            </span>
+            <ChevronRight className="settings-chevron" size={15} aria-hidden="true" />
+          </button>
+          {showQr && qrDataUrl ? (
+            <div className="qr-box">
+              <img src={qrDataUrl} alt="Pair with attn iOS app QR code" />
+              <div className="qr-caption">
+                {ownerToken.trim()
+                  ? "Scan from attn on iPhone → Settings → Scan Pairing QR"
+                  : "Paste your owner token below to include it in the pairing QR"}
+              </div>
+            </div>
+          ) : null}
         </div>
 
-        <h3 className="sheet-section">Connection</h3>
+        <h3 className="sheet-section-label">Connection</h3>
 
         {error ? (
           <div className="banner" role="alert">
@@ -152,11 +170,11 @@ export function ConnectDialog({
 
         <form onSubmit={handleSubmit} className="form-stack">
           <div className="field">
-            <label htmlFor="attn-url">Server URL (leave blank for this host)</label>
+            <label htmlFor="attn-url">Server URL</label>
             <input
               id="attn-url"
               type="url"
-              placeholder={window.location.origin}
+              placeholder={`${window.location.origin} (this host)`}
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
             />
@@ -164,9 +182,7 @@ export function ConnectDialog({
 
           <div className="field">
             <label htmlFor="attn-token">
-              {session?.mode === "cookie"
-                ? "Owner token (paste only to pair iPhone or switch token)"
-                : "Owner token"}
+              {session?.mode === "cookie" ? "Owner token (to pair or switch)" : "Owner token"}
             </label>
             <input
               id="attn-token"
@@ -178,21 +194,10 @@ export function ConnectDialog({
             />
           </div>
 
-          {qrDataUrl ? (
-            <div className="qr-box">
-              <img src={qrDataUrl} alt="Pair with attn iOS app QR code" />
-              <div className="qr-caption">
-                {ownerToken.trim()
-                  ? "Scan from attn on iPhone → Settings → Scan Pairing QR"
-                  : "Paste your owner token above to include it in the pairing QR"}
-              </div>
-            </div>
-          ) : null}
-
-          <div className="sheet-actions">
+          <div className="sheet-actions settings-actions">
             <button
               type="button"
-              className="btn"
+              className="btn btn-ghost settings-test-btn"
               data-loading={sending}
               disabled={sending}
               onClick={async () => {

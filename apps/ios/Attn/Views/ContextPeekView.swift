@@ -57,17 +57,10 @@ struct ContextPeekView: View {
                 .accessibilityHidden(true)
 
             HStack(alignment: .firstTextBaseline, spacing: DS.Space.xs) {
-                Text(agentLabel)
-                    .font(DS.Font.bodyStrong)
-                    .foregroundStyle(DS.Color.fg1)
+                Text(metaLine)
+                    .font(DS.Font.caption)
+                    .foregroundStyle(DS.Color.fg3)
                     .lineLimit(1)
-
-                if !metaSuffix.isEmpty {
-                    Text(metaSuffix)
-                        .font(DS.Font.caption)
-                        .foregroundStyle(DS.Color.fg3)
-                        .lineLimit(1)
-                }
 
                 Spacer(minLength: DS.Space.sm)
 
@@ -78,26 +71,23 @@ struct ContextPeekView: View {
             .padding(.top, DS.Space.xs)
 
             Text(item.text)
-                .font(DS.Font.heading)
+                .font(DS.Font.title)
+                .tracking(DS.Tracking.title)
                 .foregroundStyle(DS.Color.fg1)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
         }
         .padding(.horizontal, DS.Space.xl)
-        .padding(.bottom, DS.Space.md)
+        .padding(.bottom, DS.Space.lg)
     }
 
-    private var agentLabel: String {
-        if let agentName, !agentName.isEmpty { return agentName }
-        if let source = item.source, !source.isEmpty { return source }
-        return "agent"
-    }
-
-    private var metaSuffix: String {
-        var parts: [String] = []
-        if let source = item.source, !source.isEmpty, source != agentLabel { parts.append(source) }
-        if let project = item.project, !project.isEmpty, project != agentLabel { parts.append(project) }
-        return parts.map { "· \($0)" }.joined(separator: " ")
+    private var metaLine: String {
+        [agentName, item.source, item.project]
+            .compactMap { $0 }
+            .reduce(into: [String]()) { acc, part in
+                if !part.isEmpty && !acc.contains(part) { acc.append(part) }
+            }
+            .joined(separator: " · ")
     }
 
     // MARK: Body: agent markdown in body / fg2
@@ -124,18 +114,10 @@ struct ContextPeekView: View {
             if let context = item.context, !context.isEmpty {
                 MarkdownBlocksView(source: context)
             }
-
-            if let link = item.resolvedURLString {
-                Text(link)
-                    .font(DS.Font.mono)
-                    .foregroundStyle(DS.Color.fg3)
-                    .lineLimit(2)
-                    .textSelection(.enabled)
-            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, DS.Space.xl)
-        .padding(.bottom, DS.Space.lg)
+        .padding(.bottom, DS.Space.xl)
     }
 
     // MARK: Footer: primary "Open session" + ghost icon buttons
@@ -157,8 +139,14 @@ struct ContextPeekView: View {
             } else {
                 HStack(spacing: DS.Space.xs) {
                     if item.parsedURL != nil {
-                        Button("Open session", action: onOpenSession)
-                            .buttonStyle(DSButtonStyle(variant: .primary, fullWidth: true))
+                        Button(action: onOpenSession) {
+                            HStack(spacing: DS.Space.xs) {
+                                Text("Open session")
+                                Image(systemName: "arrow.up.forward")
+                                    .font(DS.Font.caption.weight(.semibold))
+                            }
+                        }
+                        .buttonStyle(DSButtonStyle(variant: .primary, fullWidth: true))
                     } else {
                         Spacer(minLength: 0)
                     }
@@ -225,6 +213,7 @@ struct MarkdownBlocksView: View {
     private enum Block: Hashable {
         case paragraph(String)
         case listItem(marker: String, text: String)
+        case code(String)
         case gap
     }
 
@@ -254,6 +243,17 @@ struct MarkdownBlocksView: View {
                 inline(text)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        case .code(let text):
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(text)
+                    .font(DS.Font.mono)
+                    .foregroundStyle(DS.Color.fg1)
+                    .fixedSize(horizontal: true, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, DS.Space.md)
+            .padding(.vertical, DS.Space.md)
+            .background(DS.Color.raised, in: DS.Radius.shape(DS.Radius.sm))
         case .gap:
             EmptyView()
         }
@@ -272,17 +272,34 @@ struct MarkdownBlocksView: View {
     private func topPadding(index: Int, blocks: [Block]) -> CGFloat {
         guard index > 0 else { return 0 }
         if case .gap = blocks[index] { return 0 }
-        if case .listItem = blocks[index], case .listItem = blocks[index - 1] { return DS.Space.xxs }
+        if case .code = blocks[index] { return DS.Space.md }
+        if case .code = blocks[index - 1] { return DS.Space.md }
+        if case .listItem = blocks[index], case .listItem = blocks[index - 1] { return DS.Space.xs }
         if case .gap = blocks[index - 1] { return DS.Space.md }
         return DS.Space.sm
     }
 
     private static func parse(_ source: String) -> [Block] {
         var blocks: [Block] = []
-        for rawLine in source.components(separatedBy: .newlines) {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
+        let lines = source.components(separatedBy: .newlines)
+        var i = 0
+        while i < lines.count {
+            let line = lines[i].trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("```") {
+                var codeLines: [String] = []
+                i += 1
+                while i < lines.count && !lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                    codeLines.append(lines[i])
+                    i += 1
+                }
+                i += 1
+                let body = codeLines.joined(separator: "\n")
+                if !body.isEmpty { blocks.append(.code(body)) }
+                continue
+            }
             if line.isEmpty {
                 if let last = blocks.last, last != .gap { blocks.append(.gap) }
+                i += 1
                 continue
             }
             if let match = line.range(of: #"^[-*•]\s+"#, options: .regularExpression) {
@@ -295,6 +312,7 @@ struct MarkdownBlocksView: View {
             } else {
                 blocks.append(.paragraph(line))
             }
+            i += 1
         }
         while blocks.last == .gap { blocks.removeLast() }
         return blocks

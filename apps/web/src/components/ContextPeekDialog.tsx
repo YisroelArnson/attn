@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlarmClockOff, Archive, ArchiveRestore, Clock, Pin, PinOff, X } from "lucide-react";
+import { AlarmClockOff, Archive, ArchiveRestore, ArrowUpRight, Clock, Pin, PinOff, X } from "lucide-react";
 import {
   Dialog,
   DialogBackdrop,
@@ -48,11 +48,12 @@ export function ContextPeekDialog({
   const snoozed = Boolean(rendered?.snoozedUntil && rendered.snoozedUntil > Date.now());
 
   const agent = rendered ? agentName(rendered) : null;
-  const metaParts = rendered
-    ? [rendered.source, rendered.project]
-        .filter((part, index, all): part is string => Boolean(part) && part !== agent && all.indexOf(part) === index)
-        .concat(formatRelativeTime(rendered.createdAt))
+  const originParts = rendered
+    ? [agent, rendered.source, rendered.project].filter(
+        (part, index, all): part is string => Boolean(part) && all.indexOf(part) === index
+      )
     : [];
+  const relativeTime = rendered ? formatRelativeTime(rendered.createdAt) : null;
 
   return (
     <Dialog
@@ -65,21 +66,26 @@ export function ContextPeekDialog({
       <DialogContent className="sheet sheet-peek" data-closing={closing || rendered === null}>
         {rendered ? (
           <>
-            <div className="sheet-header">
+            <div className="sheet-header peek-header">
               <div className="peek-heading">
                 <DialogDescription className="peek-meta">
-                  {agent ? <span className="peek-agent">{agent}</span> : null}
-                  {metaParts.map((part, index) => (
+                  {originParts.map((part, index) => (
                     <span key={index}>
-                      {agent || index > 0 ? " · " : null}
+                      {index > 0 ? <span className="peek-sep" aria-hidden="true"> · </span> : null}
                       {part}
                     </span>
                   ))}
+                  {relativeTime ? (
+                    <>
+                      {originParts.length > 0 ? <span className="peek-sep" aria-hidden="true"> · </span> : null}
+                      <span className="peek-time">{relativeTime}</span>
+                    </>
+                  ) : null}
                 </DialogDescription>
                 <DialogTitle className="sheet-title">{rendered.text}</DialogTitle>
               </div>
-              <DialogClose className="icon-btn" aria-label="Close">
-                <X size={18} />
+              <DialogClose className="icon-btn peek-close" aria-label="Close">
+                <X size={16} />
               </DialogClose>
             </div>
 
@@ -94,12 +100,14 @@ export function ContextPeekDialog({
                 <button
                   type="button"
                   className="btn btn-primary"
+                  title={rendered.url}
                   onClick={() => {
                     onOpenLink(rendered);
                     onClose();
                   }}
                 >
-                  Open session
+                  <span>Open session</span>
+                  <ArrowUpRight size={15} aria-hidden="true" />
                 </button>
               ) : null}
 

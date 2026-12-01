@@ -34,8 +34,8 @@ import { ConnectDialog } from "./components/ConnectDialog.js";
 import { ContextPeekDialog } from "./components/ContextPeekDialog.js";
 import type { LeaveDirection } from "./components/QueueItemRow.js";
 import { QueueSection, type RowHandlers } from "./components/QueueSection.js";
-import { RowMenus } from "./components/RowMenus.js";
-import { type ShortcutEntry, ShortcutHelpDialog } from "./components/ShortcutHelpDialog.js";
+import { RowMenus, snoozeMenu } from "./components/RowMenus.js";
+import { type ShortcutGroup, ShortcutHelpDialog } from "./components/ShortcutHelpDialog.js";
 import { Toasts, showToast } from "./components/Toast.js";
 import { groupItems, type ItemGroup } from "./grouping.js";
 import { MOTION, useDensity } from "./hooks.js";
@@ -108,7 +108,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [peekItem, setPeekItem] = useState<AttnItem | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
-  const [shortcutHelp, setShortcutHelp] = useState<ShortcutEntry[] | null>(null);
+  const [shortcutHelp, setShortcutHelp] = useState<ShortcutGroup[] | null>(null);
   const [leaving, setLeaving] = useState<Map<string, LeaveDirection>>(() => new Map());
   const [swipeOpenId, setSwipeOpenId] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -459,23 +459,75 @@ export function App() {
     when: rowKeysFree,
     description: "Peek",
   });
+  useShortcut(
+    "p",
+    () => {
+      if (activeItem && activeItem.status === "open") handleTogglePin(activeItem);
+    },
+    { scope: "queue", when: () => Boolean(activeItem && activeItem.status === "open"), description: "Pin or unpin" }
+  );
+  useShortcut(
+    "s",
+    () => {
+      if (!activeItem || activeItem.status !== "open" || activeItem.pinnedAt != null) return;
+      if (activeItem.snoozedUntil && activeItem.snoozedUntil > Date.now()) {
+        handleSnooze(activeItem, null);
+        return;
+      }
+      const el = document.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(activeItem.id)}"]`);
+      if (el) void snoozeMenu.open({ payload: activeItem, anchor: el });
+    },
+    {
+      scope: "queue",
+      when: () => Boolean(activeItem && activeItem.status === "open" && activeItem.pinnedAt == null),
+      description: "Snooze or wake",
+    }
+  );
   useShortcut("e", () => activeItem && handleToggleDone(activeItem), {
     scope: "queue",
     when: hasActive,
     description: "Archive or restore",
   });
   useShortcut("r", () => void refresh({ force: true }), { scope: "queue", description: "Refresh" });
-  useShortcut(
-    "?",
+  const openShortcutHelp = useCallback(() => {
+    setShortcutHelp([
+      {
+        label: "Queue",
+        items: [
+          { keys: "J / K", description: "Move selection" },
+          { keys: "R", description: "Refresh queue" },
+          { keys: "?", description: "Keyboard shortcuts" },
+        ],
+      },
+      {
+        label: "Selected item",
+        items: [
+          { keys: "Enter", description: "Open session (or peek)" },
+          { keys: "Space", description: "Peek details" },
+          { keys: "P", description: "Pin or unpin" },
+          { keys: "S", description: "Snooze or wake" },
+          { keys: "E", description: "Archive or restore" },
+        ],
+      },
+    ]);
+  }, []);
+
+  useShortcut("?", openShortcutHelp, { description: "Show keyboard shortcuts" });
+
+  // Reflect live attention count (pinned + active) in the browser tab title.
+  const attentionCount = useMemo(
     () =>
-      setShortcutHelp(
-        shortcuts
-          .list()
-          .filter((s) => s.description)
-          .map((s) => ({ keys: s.keys, hint: s.hint, description: s.description ?? "" }))
-      ),
-    { description: "Show keyboard shortcuts" }
+      pinnedGroups.reduce((sum, g) => sum + g.items.length, 0) +
+      activeGroups.reduce((sum, g) => sum + g.items.length, 0),
+    [pinnedGroups, activeGroups]
   );
+
+  useEffect(() => {
+    document.title = attentionCount > 0 ? `(${attentionCount}) attn` : "attn";
+    return () => {
+      document.title = "attn";
+    };
+  }, [attentionCount]);
 
   /* ---------------------------------------------------------------- render */
 
@@ -547,6 +599,23 @@ export function App() {
 
           {loading && openItems.length === 0 && doneItems.length === 0 ? null : (
             <>
+              {!error &&
+              pinnedGroups.length === 0 &&
+              activeGroups.length === 0 &&
+              snoozedGroups.length === 0 ? (
+                <div className="empty-queue">
+                  {agents.length === 0 && doneItems.length === 0 ? (
+                    <>
+                      <p className="empty-queue-text">No agents connected yet</p>
+                      <button type="button" className="btn btn-sm" onClick={() => setPage("agents")}>
+                        Connect an agent
+                      </button>
+                    </>
+                  ) : (
+                    <p className="empty-queue-text">All clear</p>
+                  )}
+                </div>
+              ) : null}
               <QueueSection
                 label="Pinned"
                 ariaLabel="Pinned"
@@ -597,6 +666,18 @@ export function App() {
           )}
         </main>
       )}
+
+      {page === "queue" ? (
+        <button
+          type="button"
+          className="shortcut-fab"
+          aria-label="Keyboard shortcuts"
+          title="Keyboard shortcuts (?)"
+          onClick={openShortcutHelp}
+        >
+          ?
+        </button>
+      ) : null}
 
       <ContextPeekDialog
         item={peekItem}

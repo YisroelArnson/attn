@@ -1,5 +1,5 @@
 import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
-import { AlarmClockOff, Archive, ArchiveRestore, Clock, Pin, PinOff } from "lucide-react";
+import { AlarmClockOff, Archive, ArchiveRestore, ArrowUpRight, Clock, Eye, Pin, PinOff } from "lucide-react";
 import { MenuTrigger } from "@ui-sdk/react/menu";
 import type { AttnItem } from "../api.js";
 import { rowMenu, snoozeMenu } from "./RowMenus.js";
@@ -43,19 +43,37 @@ const LONG_PRESS_MS = 400;
 const MOVE_SLOP_PX = 8;
 const SWIPE_BUTTON_GAP_PX = 8;
 
+function cleanSnippetLine(line: string): string {
+  return line
+    .replace(/^\s*(?:[-*•]|\d+[.)]|#{1,6})\s+/, "")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/\*\*|__|`/g, "")
+    .trim();
+}
+
 function contextLine(context: string | null): string | null {
   if (!context) return null;
-  const cleaned = context
-    .split(/\r?\n/)
-    .map((line) =>
-      line
-        .replace(/^\s*(?:[-*•]|\d+[.)]|#{1,6})\s+/, "")
-        .replace(/\*\*|`/g, "")
-        .trim()
-    )
-    .filter((line) => line && !line.startsWith("```"))
+  const prose: string[] = [];
+  const codeFallback: string[] = [];
+  let inFence = false;
+
+  for (const raw of context.split(/\r?\n/)) {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("```")) {
+      inFence = !inFence;
+      continue;
+    }
+    const cleaned = cleanSnippetLine(raw);
+    if (!cleaned) continue;
+    if (inFence) codeFallback.push(cleaned);
+    else prose.push(cleaned);
+  }
+
+  const lines = prose.length > 0 ? prose : codeFallback;
+  if (lines.length === 0) return null;
+  return lines
+    .map((line, i) => (i < lines.length - 1 ? line.replace(/:$/, "") : line))
     .join(" · ");
-  return cleaned || null;
 }
 
 interface Gesture {
@@ -313,7 +331,10 @@ export function QueueItemRow({
 
           <div className="row-body" style={{ "--dx": `${offset}px` } as CSSProperties}>
             <div className="row-main">
-              <span className="row-headline">{item.text}</span>
+              <span className="row-headline">
+                {item.text}
+                {item.url ? <ArrowUpRight className="row-link-cue" size={13} aria-hidden="true" /> : null}
+              </span>
               <span className="row-trail">
                 <time className="row-time" dateTime={new Date(item.createdAt).toISOString()}>
                   {timeLabel}
@@ -326,46 +347,69 @@ export function QueueItemRow({
 
             <div className="row-actions">
               {archived ? (
-                <button
-                  type="button"
-                  className="icon-btn icon-btn-sm"
-                  title="Restore (E)"
-                  aria-label="Restore"
-                  aria-keyshortcuts="E"
-                  onClick={() => onArchive(item, "right")}
-                >
-                  <ArchiveRestore size={16} />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-sm"
+                    title="Peek details (Space)"
+                    aria-label="Peek details"
+                    onClick={() => onPeek(item)}
+                  >
+                    <Eye size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-sm"
+                    title="Restore (E)"
+                    aria-label="Restore"
+                    aria-keyshortcuts="E"
+                    onClick={() => onArchive(item, "right")}
+                  >
+                    <ArchiveRestore size={15} />
+                  </button>
+                </>
               ) : (
                 <>
                   <button
                     type="button"
                     className="icon-btn icon-btn-sm"
-                    title={pinned ? "Unpin" : "Pin"}
+                    title="Peek details (Space)"
+                    aria-label="Peek details"
+                    onClick={() => onPeek(item)}
+                  >
+                    <Eye size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-sm"
+                    title={pinned ? "Unpin (P)" : "Pin (P)"}
                     aria-label={pinned ? "Unpin" : "Pin"}
+                    aria-keyshortcuts="P"
                     onClick={() => onTogglePin(item)}
                   >
-                    {pinned ? <PinOff size={16} /> : <Pin size={16} />}
+                    {pinned ? <PinOff size={15} /> : <Pin size={15} />}
                   </button>
                   {pinned ? null : snoozed ? (
                     <button
                       type="button"
                       className="icon-btn icon-btn-sm"
-                      title="Unsnooze"
+                      title="Unsnooze (S)"
                       aria-label="Unsnooze"
+                      aria-keyshortcuts="S"
                       onClick={() => onSnooze(item, null)}
                     >
-                      <AlarmClockOff size={16} />
+                      <AlarmClockOff size={15} />
                     </button>
                   ) : (
                     <MenuTrigger
                       controller={snoozeMenu}
                       payload={item}
                       className="icon-btn icon-btn-sm"
-                      title="Snooze"
+                      title="Snooze (S)"
                       aria-label="Snooze"
+                      aria-keyshortcuts="S"
                     >
-                      <Clock size={16} />
+                      <Clock size={15} />
                     </MenuTrigger>
                   )}
                   <button
@@ -376,7 +420,7 @@ export function QueueItemRow({
                     aria-keyshortcuts="E"
                     onClick={() => onArchive(item, "right")}
                   >
-                    <Archive size={16} />
+                    <Archive size={15} />
                   </button>
                 </>
               )}

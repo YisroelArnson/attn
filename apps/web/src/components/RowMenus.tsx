@@ -2,9 +2,9 @@ import {
   AlarmClockOff,
   Archive,
   ArchiveRestore,
+  ArrowUpRight,
   ChevronRight,
   Clock,
-  ExternalLink,
   Eye,
   Pin,
   PinOff,
@@ -91,14 +91,14 @@ export function RowMenus({ onOpen, onPeek, onArchive, onTogglePin, onSnooze }: R
                 </MenuItem>
                 {item.url ? (
                   <MenuItem value="open" className="menu-item" shortcut="Enter">
-                    <ExternalLink className="menu-icon" size={15} aria-hidden="true" />
+                    <ArrowUpRight className="menu-icon" size={15} aria-hidden="true" />
                     <span className="menu-item-label">Open session</span>
                   </MenuItem>
                 ) : null}
                 {archived ? null : (
                   <>
                     <MenuSeparator className="menu-separator" />
-                    <MenuItem value="pin" className="menu-item">
+                    <MenuItem value="pin" className="menu-item" shortcut="p">
                       {pinned ? (
                         <PinOff className="menu-icon" size={15} aria-hidden="true" />
                       ) : (
@@ -107,7 +107,7 @@ export function RowMenus({ onOpen, onPeek, onArchive, onTogglePin, onSnooze }: R
                       <span className="menu-item-label">{pinned ? "Unpin" : "Pin"}</span>
                     </MenuItem>
                     {pinned ? null : snoozed ? (
-                      <MenuItem value="unsnooze" className="menu-item">
+                      <MenuItem value="unsnooze" className="menu-item" shortcut="s">
                         <AlarmClockOff className="menu-icon" size={15} aria-hidden="true" />
                         <span className="menu-item-label">Unsnooze</span>
                       </MenuItem>

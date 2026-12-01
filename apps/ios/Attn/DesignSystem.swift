@@ -10,6 +10,8 @@ enum DS {
         static let container = dynamic(light: 0xF5F7FA, dark: 0x1A1A1D)
         static let control = dynamic(light: 0xECEFF3, dark: 0x232327)
         static let hover = dynamic(light: 0xF3F5F8, dark: 0x1F1F22)
+        /// Anything nested inside a `container` panel: inputs, code blocks, segmented thumb.
+        static let raised = dynamic(light: 0xFFFFFF, dark: 0x2C2C31)
         static let borderSubtle = dynamic(light: 0xE8E8EB, dark: 0x26262A)
         static let borderStrong = dynamic(light: 0xD4D4D8, dark: 0x3A3A3F)
         static let fg1 = dynamic(light: 0x18181B, dark: 0xEDEDEF)
@@ -93,11 +95,11 @@ enum DS {
         static let gutter: CGFloat = 16
         /// Rows inset from the gutter so the press fill doesn't touch the edge.
         static let rowInset: CGFloat = 4
-        static let rowVertical: CGFloat = 6
+        static let rowVertical: CGFloat = 8
         static let rowVerticalCompact: CGFloat = 11
         static let rowHorizontal: CGFloat = 12
         static let groupGap: CGFloat = 16
-        static let sectionGap: CGFloat = 24
+        static let sectionGap: CGFloat = 32
     }
 
     // MARK: Radius (always `.continuous`)
@@ -324,7 +326,7 @@ struct DSDestructiveButton: View {
         } label: {
             Text(armed ? (confirmTitle ?? "Tap again to \(title.lowercased())") : title)
                 .font(DS.Font.control)
-                .foregroundStyle(DS.Color.danger)
+                .foregroundStyle(armed ? DS.Color.danger : DS.Color.fg3)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
@@ -352,14 +354,14 @@ struct DSSegmentedControl<Value: Hashable>: View {
                     onSelect(option.value)
                 } label: {
                     Text(option.label)
-                        .font(DS.Font.mono)
+                        .font(DS.Font.caption.weight(.medium))
                         .foregroundStyle(isSelected ? DS.Color.fg1 : DS.Color.fg2)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, minHeight: 30)
                         .background {
                             if isSelected {
                                 DS.Radius.shape(DS.Radius.xs)
-                                    .fill(DS.Color.canvas)
+                                    .fill(DS.Color.raised)
                                     .matchedGeometryEffect(id: "thumb", in: thumb)
                             }
                         }
@@ -388,7 +390,7 @@ struct DSInputModifier: ViewModifier {
             .tint(DS.Color.fg1)
             .padding(.horizontal, DS.Space.md)
             .frame(minHeight: 34)
-            .background(DS.Color.canvas, in: DS.Radius.shape(DS.Radius.sm))
+            .background(DS.Color.raised, in: DS.Radius.shape(DS.Radius.sm))
             .overlay {
                 DS.Radius.shape(DS.Radius.sm)
                     .strokeBorder(DS.Color.borderStrong, lineWidth: 1)

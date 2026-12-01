@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, Copy, Pencil } from "lucide-react";
+import { Check, Copy, Pencil, RefreshCw } from "lucide-react";
 import {
   type AttnAgent,
   type AttnInvite,
@@ -148,12 +148,17 @@ export function AgentsView({ config }: AgentsViewProps) {
       <div className="agents-header">
         <div className="agents-header-text">
           <h1 className="page-title">Agents</h1>
-          <p className="page-subtitle">
-            Each agent gets its own revocable token. New agents start with Standard access (post + read own); upgrade any trusted agent to Full below.
-          </p>
+          <p className="page-subtitle">Each agent gets its own revocable token.</p>
         </div>
-        <button type="button" className="btn btn-sm btn-ghost" onClick={() => void loadAll()} disabled={loading}>
-          {loading ? "Refreshing…" : "Refresh"}
+        <button
+          type="button"
+          className="icon-btn agents-refresh-btn"
+          aria-label="Refresh agents"
+          title="Refresh"
+          disabled={loading}
+          onClick={() => void loadAll()}
+        >
+          <RefreshCw size={16} className={loading ? "spin-icon" : undefined} aria-hidden="true" />
         </button>
       </div>
 
@@ -169,13 +174,9 @@ export function AgentsView({ config }: AgentsViewProps) {
             <div className="invite-ready-head">
               <h2 className="invite-ready-title">Setup prompt copied</h2>
               <span className="invite-ready-meta">
-                Single use · expires in 15 min · safe against link previews
+                Single use · expires in 15 min · paste into any agent to connect
               </span>
             </div>
-
-            <p className="prompt-hint">
-              Paste into any agent (Claude Code, Codex, Gemini, Grokbot, or a web bot). It names itself, claims its token, and sends a confirmation.
-            </p>
 
             <pre className="prompt-preview">{setupPrompt(createdInvite)}</pre>
 
@@ -198,25 +199,23 @@ export function AgentsView({ config }: AgentsViewProps) {
             </div>
           </div>
         ) : (
-          <div className="add-agent-form" key="idle">
+          <div className="add-agent-bar" key="idle">
             <div className="invite-ready-head">
-              <h2 className="invite-ready-title">Connect a new agent</h2>
+              <h2 className="invite-ready-title">Connect an agent</h2>
               <span className="invite-ready-meta">
-                One click generates a single-use invite with Standard access. The agent names itself when it connects.
+                Single-use invite with Standard access. The agent names itself.
               </span>
             </div>
 
-            <div className="form-footer">
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={creating}
-                onClick={() => void handleOneClickInvite()}
-              >
-                <Copy size={15} aria-hidden="true" />
-                {creating ? "Creating invite…" : "Copy setup prompt"}
-              </button>
-            </div>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={creating}
+              onClick={() => void handleOneClickInvite()}
+            >
+              <Copy size={15} aria-hidden="true" />
+              {creating ? "Creating…" : "Copy setup prompt"}
+            </button>
           </div>
         )}
       </section>
@@ -224,22 +223,23 @@ export function AgentsView({ config }: AgentsViewProps) {
       {invites.length > 0 ? (
         <section>
           <h2 className="panel-heading">Pending invites ({invites.length})</h2>
-          <ul className="agents-table-list">
+          <ul className="agents-list">
             {invites.map((inv) => (
-              <li key={inv.id} className="agent-table-row">
-                <div className="col-4">
+              <li key={inv.id} className="agent-row">
+                <div className="agent-identity">
                   <div className="agent-name">{inv.name || "Pending agent"}</div>
+                  <div className="agent-meta">
+                    <span>{toSimpleAccess(inv.role) === "admin" ? "Full" : "Standard"}</span>
+                    <span className="agent-meta-sep" aria-hidden="true">·</span>
+                    <span className="agent-meta-mono">
+                      {Math.max(1, Math.round((inv.expiresAt - Date.now()) / 60_000))}m left
+                    </span>
+                  </div>
                 </div>
-                <div className="col-3 status-cell">
-                  Unclaimed · {Math.max(1, Math.round((inv.expiresAt - Date.now()) / 60_000))}m left
-                </div>
-                <div className="col-3">
-                  <span className="pill-subtle">{toSimpleAccess(inv.role) === "admin" ? "Full" : "Standard"}</span>
-                </div>
-                <div className="col-2 agent-actions-cell">
+                <div className="agent-controls">
                   <button
                     type="button"
-                    className="btn btn-sm btn-ghost"
+                    className="btn btn-sm btn-ghost agent-quiet-btn"
                     onClick={() => void handleCancelInvite(inv)}
                   >
                     Cancel
@@ -254,115 +254,102 @@ export function AgentsView({ config }: AgentsViewProps) {
       <section>
         <h2 className="panel-heading">Connected agents ({agents.length})</h2>
         {agents.length === 0 ? (
-          <p className="empty-sub">No agents connected yet. Click Copy setup prompt above to connect one.</p>
+          <p className="empty-sub">No agents connected yet. Copy a setup prompt above to add one.</p>
         ) : (
-          <>
-            <div className="agents-table-head">
-              <div className="col-4">Agent</div>
-              <div className="col-3">Status</div>
-              <div className="col-3">Access</div>
-              <div className="col-2" style={{ textAlign: "right" }}>Actions</div>
-            </div>
-            <ul className="agents-table-list">
-              {agents.map((agent) => {
-                const revoked = agent.revokedAt !== null;
-                const isEditing = renamingId === agent.id;
-                return (
-                  <li key={agent.id} className="agent-table-row" data-revoked={revoked}>
-                    <div className="col-4">
-                      {isEditing ? (
-                        <form
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            void handleCommitRename(agent);
-                          }}
-                        >
-                          <input
-                            className="agent-rename-input"
-                            type="text"
-                            value={renameDraft}
-                            autoFocus
-                            onChange={(e) => setRenameDraft(e.target.value)}
-                            onBlur={() => void handleCommitRename(agent)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Escape") {
-                                setRenamingId(null);
-                              }
-                            }}
-                          />
-                        </form>
-                      ) : (
-                        <button
-                          type="button"
-                          className="agent-name-btn"
-                          title="Click to rename"
-                          onClick={() => {
-                            setRenamingId(agent.id);
-                            setRenameDraft(agent.name);
-                          }}
-                        >
-                          <span className="agent-name">{agent.name}</span>
-                          <Pencil size={12} className="agent-rename-icon" aria-hidden="true" />
-                        </button>
-                      )}
-                      <div className="agent-sub">{agent.tokenPrefix}…</div>
-                    </div>
-
-                    <div className="col-3 status-cell">
-                      {revoked ? null : <Check className="status-check" size={14} aria-hidden="true" />}
-                      <span>
-                        {revoked
-                          ? "Revoked"
-                          : agent.lastUsedAt
-                            ? `Active ${formatRelativeTime(agent.lastUsedAt)}`
-                            : "Connected"}
-                      </span>
-                    </div>
-
-                    <div className="col-3">
-                      {revoked ? (
-                        <span className="pill-subtle">
-                          {toSimpleAccess(agent.role) === "admin" ? "Full" : "Standard"}
-                        </span>
-                      ) : (
-                        <SegmentedControl
-                          ariaLabel={`Access for ${agent.name}`}
-                          options={ACCESS_SEGMENTS}
-                          value={toSimpleAccess(agent.role)}
-                          onChange={(next) => void handleAccessChange(agent, next)}
-                        />
-                      )}
-                    </div>
-
-                    <div className="col-2 agent-actions-cell">
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-ghost"
-                        onClick={() => void handleToggleRevoke(agent)}
-                      >
-                        {revoked ? "Restore" : "Revoke"}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-danger"
-                        data-confirm={confirmRemoveId === agent.id}
-                        onClick={() => {
-                          if (confirmRemoveId === agent.id) {
-                            setConfirmRemoveId(null);
-                            void handleDeleteAgent(agent);
-                          } else {
-                            setConfirmRemoveId(agent.id);
-                          }
+          <ul className="agents-list">
+            {agents.map((agent) => {
+              const revoked = agent.revokedAt !== null;
+              const isEditing = renamingId === agent.id;
+              const statusLabel = revoked
+                ? "Revoked"
+                : agent.lastUsedAt
+                  ? `Active ${formatRelativeTime(agent.lastUsedAt)}`
+                  : "Connected";
+              return (
+                <li key={agent.id} className="agent-row" data-revoked={revoked}>
+                  <div className="agent-identity">
+                    {isEditing ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void handleCommitRename(agent);
                         }}
                       >
-                        {confirmRemoveId === agent.id ? "Confirm remove" : "Remove"}
+                        <input
+                          className="agent-rename-input"
+                          type="text"
+                          value={renameDraft}
+                          autoFocus
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                          onBlur={() => void handleCommitRename(agent)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") {
+                              setRenamingId(null);
+                            }
+                          }}
+                        />
+                      </form>
+                    ) : (
+                      <button
+                        type="button"
+                        className="agent-name-btn"
+                        title="Click to rename"
+                        onClick={() => {
+                          setRenamingId(agent.id);
+                          setRenameDraft(agent.name);
+                        }}
+                      >
+                        <span className="agent-name">{agent.name}</span>
+                        <Pencil size={12} className="agent-rename-icon" aria-hidden="true" />
                       </button>
+                    )}
+                    <div className="agent-meta">
+                      <span>{statusLabel}</span>
+                      <span className="agent-meta-sep" aria-hidden="true">·</span>
+                      <span className="agent-meta-mono">{agent.tokenPrefix}…</span>
                     </div>
-                  </li>
-                );
-              })}
-            </ul>
-          </>
+                  </div>
+
+                  <div className="agent-controls">
+                    {revoked ? (
+                      <span className="pill-subtle">
+                        {toSimpleAccess(agent.role) === "admin" ? "Full" : "Standard"}
+                      </span>
+                    ) : (
+                      <SegmentedControl
+                        ariaLabel={`Access for ${agent.name}`}
+                        options={ACCESS_SEGMENTS}
+                        value={toSimpleAccess(agent.role)}
+                        onChange={(next) => void handleAccessChange(agent, next)}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost agent-quiet-btn"
+                      onClick={() => void handleToggleRevoke(agent)}
+                    >
+                      {revoked ? "Restore" : "Revoke"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger agent-remove-btn"
+                      data-confirm={confirmRemoveId === agent.id}
+                      onClick={() => {
+                        if (confirmRemoveId === agent.id) {
+                          setConfirmRemoveId(null);
+                          void handleDeleteAgent(agent);
+                        } else {
+                          setConfirmRemoveId(agent.id);
+                        }
+                      }}
+                    >
+                      {confirmRemoveId === agent.id ? "Confirm?" : "Remove"}
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         )}
       </section>
     </div>

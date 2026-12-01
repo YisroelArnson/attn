@@ -57,7 +57,7 @@ struct ItemRowView: View {
 
     var body: some View {
         Button(action: onTap) { content }
-            .opacity(mode == .snoozed ? 0.6 : 1)
+            .opacity(mode == .snoozed ? 0.6 : mode == .archived ? 0.62 : 1)
             .contextMenu {
                 menuItems
             } preview: {
@@ -103,10 +103,10 @@ struct ItemRowView: View {
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: DS.Space.xxs) {
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
             HStack(alignment: .firstTextBaseline, spacing: DS.Space.sm) {
                 Text(item.text)
-                    .font(DS.Font.body)
+                    .font(DS.Font.body.weight(.medium))
                     .foregroundStyle(DS.Color.fg1)
                     .lineLimit(density == .compact ? 1 : 2)
                     .truncationMode(.tail)
@@ -190,37 +190,45 @@ private struct OpenRowActions: ViewModifier {
     }
 }
 
-/// What lifts out of the list on press-and-hold: who posted it, the headline, and the agent's context.
+/// What lifts out of the list on press-and-hold: calm eyebrow, clear headline, and formatted context.
 struct ItemPreview: View {
     let item: AttnItem
     let agentName: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.sm) {
-            HStack(spacing: DS.Space.xs) {
-                Text(meta)
-                    .font(DS.Font.caption)
-                    .foregroundStyle(DS.Color.fg3)
-                    .lineLimit(1)
-                Spacer(minLength: DS.Space.sm)
-                Text(item.relativeTime)
-                    .font(DS.Font.time)
-                    .foregroundStyle(DS.Color.fg3)
+        VStack(alignment: .leading, spacing: DS.Space.md) {
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                HStack(spacing: DS.Space.xs) {
+                    Text(meta)
+                        .font(DS.Font.caption)
+                        .foregroundStyle(DS.Color.fg3)
+                        .lineLimit(1)
+                    Spacer(minLength: DS.Space.sm)
+                    Text(item.relativeTime)
+                        .font(DS.Font.time)
+                        .foregroundStyle(DS.Color.fg3)
+                }
+                Text(item.text)
+                    .font(DS.Font.title)
+                    .tracking(DS.Tracking.title)
+                    .foregroundStyle(DS.Color.fg1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Text(item.text)
-                .font(DS.Font.heading)
-                .foregroundStyle(DS.Color.fg1)
-                .fixedSize(horizontal: false, vertical: true)
             if let context = item.context?.trimmingCharacters(in: .whitespacesAndNewlines), !context.isEmpty {
                 MarkdownBlocksView(source: context)
             }
         }
-        .padding(DS.Space.lg)
+        .padding(DS.Space.xl)
         .frame(width: 340, alignment: .leading)
-        .background(DS.Color.canvas)
+        .background(DS.Color.container)
     }
 
     private var meta: String {
-        [agentName ?? item.source, item.project].compactMap { $0 }.joined(separator: " · ")
+        [agentName, item.source, item.project]
+            .compactMap { $0 }
+            .reduce(into: [String]()) { acc, part in
+                if !part.isEmpty && !acc.contains(part) { acc.append(part) }
+            }
+            .joined(separator: " · ")
     }
 }

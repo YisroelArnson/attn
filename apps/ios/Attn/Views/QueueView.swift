@@ -113,9 +113,21 @@ struct QueueView: View {
 
         case .groupLabel(_, let title, _):
             Text(title)
-                .font(DS.Font.caption)
+                .font(DS.Font.caption.weight(.medium))
                 .foregroundStyle(DS.Color.fg3)
                 .lineLimit(1)
+
+        case .emptyState(let hasAgents):
+            VStack(alignment: .leading, spacing: DS.Space.md) {
+                Text(hasAgents ? "All clear" : "No agents connected yet")
+                    .font(DS.Font.body)
+                    .foregroundStyle(DS.Color.fg3)
+                if !hasAgents {
+                    Button("Connect an agent") { showAgents = true }
+                        .buttonStyle(DSButtonStyle(variant: .secondary))
+                }
+            }
+            .padding(.top, DS.Space.lg)
 
         case .spacer(_, let height):
             Color.clear
@@ -196,6 +208,10 @@ struct QueueView: View {
         addSection("pinned", title: "Pinned", groups: ItemGroup.make(pinned, sortKey: { $0.pinnedAt ?? 0 }), mode: .open)
         addSection("attention", title: "Needs your attention", groups: ItemGroup.make(active), mode: .open)
         addSection("snoozed", title: "Snoozed (\(snoozed.count))", groups: ItemGroup.make(snoozed), mode: .snoozed)
+
+        if entries.isEmpty {
+            entries.append(.emptyState(hasAgents: !store.agents.isEmpty || !store.doneItems.isEmpty))
+        }
 
         if !store.doneItems.isEmpty {
             entries.append(.archivedToggle(
@@ -289,12 +305,14 @@ private enum QueueEntry: Identifiable {
     case groupLabel(id: String, title: String, topPadding: CGFloat)
     case spacer(id: String, height: CGFloat)
     case row(item: AttnItem, mode: RowMode)
+    case emptyState(hasAgents: Bool)
     case archivedToggle(count: Int, topPadding: CGFloat)
 
     var id: String {
         switch self {
         case .sectionLabel(let id, _, _), .groupLabel(let id, _, _), .spacer(let id, _): id
         case .row(let item, _): item.id
+        case .emptyState: "empty-state"
         case .archivedToggle: "archived-toggle"
         }
     }
@@ -304,6 +322,8 @@ private enum QueueEntry: Identifiable {
         switch self {
         case .sectionLabel(_, _, let top), .groupLabel(_, _, let top), .archivedToggle(_, let top):
             EdgeInsets(top: top, leading: DS.Space.gutter, bottom: DS.Space.xs, trailing: DS.Space.gutter)
+        case .emptyState:
+            EdgeInsets(top: DS.Space.sm, leading: DS.Space.gutter, bottom: DS.Space.sm, trailing: DS.Space.gutter)
         case .spacer:
             EdgeInsets()
         case .row:

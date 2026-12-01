@@ -14,7 +14,7 @@ export interface ItemGroup {
 export function groupItems(items: AttnItem[], sortKey: (item: AttnItem) => number): ItemGroup[] {
   const byKey = new Map<string, AttnItem[]>();
   for (const item of items) {
-    const key = item.url ? `url:${item.url}` : `id:${item.id}`;
+    const key = item.url ? `url:${item.project ?? ""}::${item.url}` : `id:${item.id}`;
     const bucket = byKey.get(key);
     if (bucket) bucket.push(item);
     else byKey.set(key, [item]);

@@ -26,7 +26,7 @@ struct AgentsView: View {
 
                     // 1. One-tap agent onboarding
                     Section {
-                        Text("Creates a single-use invite with Standard access. Paste it into Claude Code, Codex, Gemini, or any bot — it names itself and sets up automatically.")
+                        Text("Single-use invite with Standard access. Paste into any agent — it names itself.")
                             .font(DS.Font.caption)
                             .foregroundStyle(DS.Color.fg2)
                             .fixedSize(horizontal: false, vertical: true)
