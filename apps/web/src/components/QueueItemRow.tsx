@@ -1,6 +1,8 @@
 import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
 import { AlarmClockOff, Archive, ArchiveRestore, Clock, Pin, PinOff } from "lucide-react";
+import { MenuTrigger } from "@ui-sdk/react/menu";
 import type { AttnItem } from "../api.js";
+import { rowMenu, snoozeMenu } from "./RowMenus.js";
 import { SegmentedControl } from "./SegmentedControl.js";
 
 export const SNOOZE_PRESETS = [
@@ -87,10 +89,10 @@ export function QueueItemRow({
   const gestureRef = useRef<Gesture | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const suppressClickRef = useRef(false);
+  const lastPointerTypeRef = useRef<string>("mouse");
 
   const [pressing, setPressing] = useState(false);
   const [dragDx, setDragDx] = useState<number | null>(null);
-  const [hoverSnooze, setHoverSnooze] = useState(false);
   const [swipeSnooze, setSwipeSnooze] = useState(false);
   const [revealWidth, setRevealWidth] = useState(108);
 
@@ -120,6 +122,7 @@ export function QueueItemRow({
   }
 
   function handlePointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    lastPointerTypeRef.current = e.pointerType;
     if ((e.target as HTMLElement).closest("button, a")) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     gestureRef.current = {
@@ -221,11 +224,9 @@ export function QueueItemRow({
           data-pressing={pressing}
           data-leaving={leaving ?? undefined}
           data-dragging={dragDx !== null}
-          data-hover-snooze={hoverSnooze}
           tabIndex={active ? 0 : -1}
           aria-label={item.text}
           onFocus={onFocusRow}
-          onMouseLeave={() => setHoverSnooze(false)}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={() => endGesture(false)}
@@ -238,7 +239,18 @@ export function QueueItemRow({
             e.preventDefault();
             clearLongPress();
             setPressing(false);
-            onPeek(item);
+            // Shift+F10 / the context-menu key fire at (0, 0); anchor the menu to the row instead.
+            const fromKeyboard = e.clientX === 0 && e.clientY === 0;
+            if (!fromKeyboard && lastPointerTypeRef.current === "touch") {
+              // Touch keeps hold-to-peek; swipe reveals the row actions.
+              onPeek(item);
+              return;
+            }
+            onFocusRow();
+            void rowMenu.open({
+              payload: item,
+              anchor: fromKeyboard ? e.currentTarget : { x: e.clientX, y: e.clientY },
+            });
           }}
         >
           {showUnderlay ? (
@@ -313,21 +325,13 @@ export function QueueItemRow({
             </div>
 
             <div className="row-actions">
-              {hoverSnooze ? (
-                <SegmentedControl
-                  ariaLabel="Snooze for"
-                  options={SNOOZE_PRESETS}
-                  onChange={(value) => {
-                    setHoverSnooze(false);
-                    onSnooze(item, snoozeMinutes(value), "left");
-                  }}
-                />
-              ) : archived ? (
+              {archived ? (
                 <button
                   type="button"
                   className="icon-btn icon-btn-sm"
                   title="Restore (E)"
                   aria-label="Restore"
+                  aria-keyshortcuts="E"
                   onClick={() => onArchive(item, "right")}
                 >
                   <ArchiveRestore size={16} />
@@ -354,21 +358,22 @@ export function QueueItemRow({
                       <AlarmClockOff size={16} />
                     </button>
                   ) : (
-                    <button
-                      type="button"
+                    <MenuTrigger
+                      controller={snoozeMenu}
+                      payload={item}
                       className="icon-btn icon-btn-sm"
                       title="Snooze"
                       aria-label="Snooze"
-                      onClick={() => setHoverSnooze(true)}
                     >
                       <Clock size={16} />
-                    </button>
+                    </MenuTrigger>
                   )}
                   <button
                     type="button"
                     className="icon-btn icon-btn-sm"
                     title="Archive (E)"
                     aria-label="Archive"
+                    aria-keyshortcuts="E"
                     onClick={() => onArchive(item, "right")}
                   >
                     <Archive size={16} />

@@ -1,4 +1,8 @@
-import type { CSSProperties } from "react";
+import {
+  SegmentedControl as SdkSegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "@ui-sdk/react/segmented-control";
 
 interface SegmentedOption<T extends string> {
   value: T;
@@ -14,6 +18,8 @@ interface SegmentedControlProps<T extends string> {
   className?: string;
 }
 
+const stop = (e: React.SyntheticEvent) => e.stopPropagation();
+
 export function SegmentedControl<T extends string>({
   options,
   value,
@@ -21,37 +27,39 @@ export function SegmentedControl<T extends string>({
   ariaLabel,
   className,
 }: SegmentedControlProps<T>) {
-  const selectedIndex = value === undefined ? -1 : options.findIndex((o) => o.value === value);
-  const picker = value === undefined;
+  const classes = `segmented${className ? ` ${className}` : ""}`;
 
+  // A one-shot picker has nothing selected, so it's a plain group of buttons.
+  if (value === undefined) {
+    return (
+      <div className={classes} role="group" aria-label={ariaLabel} onClick={stop} onPointerDown={stop}>
+        {options.map((opt) => (
+          <button key={opt.value} type="button" className="segmented-option" onClick={() => onChange(opt.value)}>
+            {opt.label}
+          </button>
+        ))}
+      </div>
+    );
+  }
+
+  // With a value it's a radio group: one Tab stop, arrow keys move the selection, the thumb slides.
   return (
-    <div
-      className={`segmented${className ? ` ${className}` : ""}`}
-      role={picker ? "group" : "radiogroup"}
+    <SdkSegmentedControl
+      className={classes}
       aria-label={ariaLabel}
-      style={
-        {
-          "--segments": options.length,
-          "--selected": Math.max(0, selectedIndex),
-        } as CSSProperties
-      }
-      onClick={(e) => e.stopPropagation()}
-      onPointerDown={(e) => e.stopPropagation()}
+      value={value}
+      onValueChange={(next) => {
+        if (next !== null && next !== value) onChange(next as T);
+      }}
+      onClick={stop}
+      onPointerDown={stop}
     >
-      {selectedIndex >= 0 ? <span className="segmented-thumb" aria-hidden="true" /> : null}
-      {options.map((opt, index) => (
-        <button
-          key={opt.value}
-          type="button"
-          className="segmented-option"
-          role={picker ? undefined : "radio"}
-          aria-checked={picker ? undefined : index === selectedIndex}
-          data-selected={index === selectedIndex}
-          onClick={() => onChange(opt.value)}
-        >
+      <SegmentedControlIndicator className="segmented-thumb" />
+      {options.map((opt) => (
+        <SegmentedControlItem key={opt.value} value={opt.value} className="segmented-option">
           {opt.label}
-        </button>
+        </SegmentedControlItem>
       ))}
-    </div>
+    </SdkSegmentedControl>
   );
 }

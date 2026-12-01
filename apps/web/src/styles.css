@@ -416,7 +416,7 @@ ul {
   .row:hover .row-actions,
   .row:focus-within .row-actions,
   .row[data-active="true"] .row-actions,
-  .row[data-hover-snooze="true"] .row-actions {
+  .row:has([data-slot="menu-trigger"][data-open]) .row-actions {
     opacity: 1;
     pointer-events: auto;
   }
@@ -424,7 +424,7 @@ ul {
   .row:hover .row-time,
   .row:focus-within .row-time,
   .row[data-active="true"] .row-time,
-  .row[data-hover-snooze="true"] .row-time {
+  .row:has([data-slot="menu-trigger"][data-open]) .row-time {
     visibility: hidden;
   }
 }
@@ -699,7 +699,22 @@ ul {
     background-color var(--fast);
 }
 
+/* The SDK control (one with a value) places its indicator over the checked item. */
+.segmented [data-slot="segmented-control-indicator"] {
+  left: var(--segmented-control-indicator-left);
+  width: var(--segmented-control-indicator-width);
+  transform: none;
+  transition:
+    left var(--spring),
+    width var(--spring);
+}
+
+.segmented [data-slot="segmented-control-indicator"]:not([data-visible]) {
+  opacity: 0;
+}
+
 .segmented-option:hover,
+.segmented-option[data-checked],
 .segmented-option[data-selected="true"] {
   color: var(--fg1);
 }
@@ -996,44 +1011,79 @@ ul {
 
 /* ---------------------------------------------------------- toast */
 
-.toast-layer {
-  position: fixed;
+/* The SDK pins the region to the top center; toasts stack inside it, newest in front. */
+.toast-region {
   top: max(12px, env(safe-area-inset-top));
-  left: 0;
-  right: 0;
-  z-index: 60;
-  display: flex;
-  justify-content: center;
-  padding: 0 16px;
-  pointer-events: none;
+  width: min(calc(100vw - 32px), 440px);
+  height: var(--toast-front-height);
+}
+
+.toast-region[data-expanded] {
+  height: calc(var(--toast-stack-height) + (var(--toast-count) - 1) * 8px);
 }
 
 .toast {
+  --y: calc(var(--toast-index) * 7px);
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: calc(100 - var(--toast-index));
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  width: max-content;
   max-width: 100%;
+  height: var(--toast-height);
   min-height: 40px;
   padding: 6px 16px;
+  overflow: hidden;
   border-radius: var(--radius-full);
   background: var(--container);
+  box-shadow: 0 0 0 1px var(--borderSubtle);
   color: var(--fg1);
   font: 560 13px/20px var(--font-sans);
-  pointer-events: auto;
-  touch-action: none;
   user-select: none;
   -webkit-user-select: none;
-  animation:
-    toastIn var(--sheet) both,
-    fadeIn var(--fast) both;
+  translate: calc(-50% + var(--toast-swipe-x, 0px)) calc(var(--y) + var(--toast-swipe-y, 0px));
+  scale: calc(1 - var(--toast-index) * 0.05);
+  transition:
+    translate var(--sheet),
+    scale var(--sheet),
+    height var(--sheet),
+    opacity var(--fast);
 }
 
-.toast[data-closing="true"] {
-  animation: toastOut var(--exit) both;
+.toast:not([data-front], [data-expanded]) {
+  height: var(--toast-front-height);
 }
 
-.toast[data-dragging="true"] {
-  animation: none;
+.toast[data-expanded] {
+  --y: calc(var(--toast-offset) + var(--toast-index) * 8px);
+  scale: 1;
+}
+
+.toast[data-starting-style] {
+  transition: none;
+}
+
+.toast[data-starting-style][data-front] {
+  --y: -14px;
+  opacity: 0;
+}
+
+.toast:is([data-starting-style]:not([data-front]), [data-ending-style]) {
+  opacity: 0;
+}
+
+.toast[data-ending-style] {
+  --y: -14px;
+  transition:
+    translate var(--exit),
+    opacity var(--exit);
+}
+
+.toast[data-swiping] {
+  transition: none;
 }
 
 .toast-icon {
@@ -1041,15 +1091,23 @@ ul {
   color: var(--fg1);
 }
 
-.toast[data-error="true"] .toast-icon {
+.toast[data-type="error"] .toast-icon {
   color: var(--danger);
 }
 
 .toast-message {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.toast-detail {
   min-width: 0;
+  max-width: 200px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: 400;
+  color: var(--fg2);
 }
 
 .toast-action {
@@ -1092,6 +1150,122 @@ ul {
 .toast-dismiss:hover {
   color: var(--fg1);
   background: var(--control);
+}
+
+/* ---------------------------------------------------------- menus (@ui-sdk/react/menu) */
+
+.menu {
+  min-width: 196px;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--borderSubtle);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  color: var(--fg1);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.1);
+  outline: none;
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity var(--fast),
+    scale var(--fast);
+}
+
+.menu[data-starting-style],
+.menu[data-ending-style] {
+  opacity: 0;
+  scale: 0.97;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  font: var(--body);
+  color: var(--fg1);
+  text-align: left;
+  cursor: default;
+  outline: none;
+  user-select: none;
+}
+
+.menu-item[data-highlighted],
+.menu-item[data-open] {
+  background: var(--hover);
+}
+
+.menu-icon {
+  flex-shrink: 0;
+  color: var(--fg2);
+}
+
+.menu-item-label {
+  flex: 1;
+}
+
+.menu-item [data-slot="menu-shortcut"],
+.menu-hint {
+  margin-left: auto;
+  font: var(--mono);
+  color: var(--fg3);
+}
+
+.menu-label {
+  padding: 6px 8px 2px;
+  font: var(--label);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg3);
+}
+
+.menu-separator {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--borderSubtle);
+}
+
+/* ---------------------------------------------------------- shortcut help */
+
+.sheet-shortcuts {
+  width: min(calc(100vw - 32px), 400px);
+}
+
+.shortcut-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  font: var(--body);
+}
+
+.shortcut-row + .shortcut-row {
+  border-top: 1px solid var(--borderSubtle);
+}
+
+.shortcut-row dd {
+  margin: 0;
+}
+
+.kbd {
+  display: inline-block;
+  min-width: 24px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--control);
+  font: var(--mono);
+  color: var(--fg2);
+  text-align: center;
 }
 
 /* ---------------------------------------------------------- agents screen */
@@ -1499,19 +1673,6 @@ ul {
   }
 }
 
-@keyframes toastIn {
-  from {
-    transform: translateY(-14px);
-  }
-}
-
-@keyframes toastOut {
-  to {
-    opacity: 0;
-    transform: translateY(-14px);
-  }
-}
-
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -1559,14 +1720,20 @@ ul {
     transition: none;
   }
 
-  .sheet,
-  .toast {
+  .sheet {
     animation: fadeIn 150ms ease both;
   }
 
-  .sheet[data-closing="true"],
-  .toast[data-closing="true"] {
+  .sheet[data-closing="true"] {
     animation: fadeOut 150ms ease both;
+  }
+
+  .toast {
+    transition-property: opacity;
+  }
+
+  .segmented [data-slot="segmented-control-indicator"] {
+    transition: none;
   }
 
   .scrim {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useShortcut } from "@ui-sdk/react/shortcuts";
+import { shortcuts, useShortcut } from "@ui-sdk/react/shortcuts";
 import {
   AlarmClockOff,
   Archive,
@@ -34,7 +34,9 @@ import { ConnectDialog } from "./components/ConnectDialog.js";
 import { ContextPeekDialog } from "./components/ContextPeekDialog.js";
 import type { LeaveDirection } from "./components/QueueItemRow.js";
 import { QueueSection, type RowHandlers } from "./components/QueueSection.js";
-import { Toast, type ToastData } from "./components/Toast.js";
+import { RowMenus } from "./components/RowMenus.js";
+import { type ShortcutEntry, ShortcutHelpDialog } from "./components/ShortcutHelpDialog.js";
+import { Toasts, showToast } from "./components/Toast.js";
 import { groupItems, type ItemGroup } from "./grouping.js";
 import { MOTION, useDensity } from "./hooks.js";
 
@@ -106,7 +108,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [peekItem, setPeekItem] = useState<AttnItem | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
-  const [toast, setToast] = useState<ToastData | null>(null);
+  const [shortcutHelp, setShortcutHelp] = useState<ShortcutEntry[] | null>(null);
   const [leaving, setLeaving] = useState<Map<string, LeaveDirection>>(() => new Map());
   const [swipeOpenId, setSwipeOpenId] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -114,7 +116,6 @@ export function App() {
 
   const openEtagRef = useRef<string | undefined>(undefined);
   const doneEtagRef = useRef<string | undefined>(undefined);
-  const toastIdRef = useRef(0);
   const knownIdsRef = useRef<Set<string> | null>(null);
 
   // One-time silent migration: move any previously stored same-origin owner token
@@ -261,15 +262,6 @@ export function App() {
     [showArchived, archivedGroups, pinnedGroups, activeGroups, snoozedGroups]
   );
 
-  /* ---------------------------------------------------------------- toasts */
-
-  const dismissToast = useCallback(() => setToast(null), []);
-
-  const showToast = useCallback((data: Omit<ToastData, "id">) => {
-    toastIdRef.current += 1;
-    setToast({ ...data, id: toastIdRef.current });
-  }, []);
-
   /* --------------------------------------------------------------- changes */
 
   const applyLocal = useCallback((updated: AttnItem) => {
@@ -299,12 +291,10 @@ export function App() {
         showToast({
           icon: copy.icon,
           message: copy.done,
+          detail: item.text,
           action: {
             label: "Undo",
-            onAction: () => {
-              setToast(null);
-              void commitChange(updated, revert, COPY.undo, { undoable: false });
-            },
+            onAction: () => void commitChange(updated, revert, COPY.undo, { undoable: false }),
           },
         });
       }
@@ -318,17 +308,15 @@ export function App() {
           icon: CircleAlert,
           error: true,
           message: navigator.onLine ? `Couldn't ${copy.verb}` : `Offline, not ${copy.past}`,
+          detail: item.text,
           action: {
             label: "Retry",
-            onAction: () => {
-              setToast(null);
-              void commitChange(item, patch, copy, opts);
-            },
+            onAction: () => void commitChange(item, patch, copy, opts),
           },
         });
       }
     },
-    [applyLocal, config, showToast]
+    [applyLocal, config]
   );
 
   /** Slides the row out (and closes the gap) before the change lands in state. */
@@ -423,7 +411,6 @@ export function App() {
     return () => window.removeEventListener("pointerdown", onPointerDown, true);
   }, [swipeOpenId]);
 
-  const shortcutsEnabled = page === "queue" && !peekItem && !connectOpen;
   const activeIndex = activeId ? orderedItems.findIndex((it) => it.id === activeId) : -1;
   const activeItem = activeIndex >= 0 ? (orderedItems[activeIndex] ?? null) : null;
 
@@ -443,57 +430,51 @@ export function App() {
     [activeIndex, orderedItems]
   );
 
-  const hasItems = orderedItems.length > 0;
-  useShortcut("j", () => moveActive(1), { when: () => shortcutsEnabled && hasItems });
-  useShortcut(
-    "ArrowDown",
-    (e) => {
-      e.preventDefault();
-      moveActive(1);
-    },
-    { when: () => shortcutsEnabled && hasItems }
-  );
-  useShortcut("k", () => moveActive(-1), { when: () => shortcutsEnabled && hasItems });
-  useShortcut(
-    "ArrowUp",
-    (e) => {
-      e.preventDefault();
-      moveActive(-1);
-    },
-    { when: () => shortcutsEnabled && hasItems }
-  );
+  // Queue shortcuts run only on the Queue page. Dialogs and menus are modal layers, so the SDK
+  // already pauses page shortcuts while the peek sheet, settings or a menu is open.
+  useEffect(() => {
+    shortcuts.setScope("queue", page === "queue");
+    return () => shortcuts.setScope("queue", false);
+  }, [page]);
+
+  const hasItems = () => orderedItems.length > 0;
+  const hasActive = () => Boolean(activeItem);
+  useShortcut("j", () => moveActive(1), { scope: "queue", repeat: true, when: hasItems, description: "Next item" });
+  useShortcut("ArrowDown", () => moveActive(1), { scope: "queue", repeat: true, when: hasItems });
+  useShortcut("k", () => moveActive(-1), { scope: "queue", repeat: true, when: hasItems, description: "Previous item" });
+  useShortcut("ArrowUp", () => moveActive(-1), { scope: "queue", repeat: true, when: hasItems });
+  // Enter and Space belong to a focused button or field; only a focused row (or nothing) hands them to the queue.
+  const rowKeysFree = () => hasActive() && !isTypingTarget(document.activeElement);
   useShortcut(
     "Enter",
-    (e) => {
-      if (!activeItem || isTypingTarget(e.target)) return;
-      e.preventDefault();
+    () => {
+      if (!activeItem) return;
       if (activeItem.url) handleOpenLink(activeItem);
       else setPeekItem(activeItem);
     },
-    { when: () => shortcutsEnabled && Boolean(activeItem) }
+    { scope: "queue", when: rowKeysFree, description: "Open session (or peek)" }
   );
+  useShortcut("Space", () => activeItem && setPeekItem(activeItem), {
+    scope: "queue",
+    when: rowKeysFree,
+    description: "Peek",
+  });
+  useShortcut("e", () => activeItem && handleToggleDone(activeItem), {
+    scope: "queue",
+    when: hasActive,
+    description: "Archive or restore",
+  });
+  useShortcut("r", () => void refresh({ force: true }), { scope: "queue", description: "Refresh" });
   useShortcut(
-    "Space",
-    (e) => {
-      if (!activeItem || isTypingTarget(e.target)) return;
-      e.preventDefault();
-      setPeekItem(activeItem);
-    },
-    { when: () => shortcutsEnabled && Boolean(activeItem) }
-  );
-  useShortcut(
-    "e",
-    () => {
-      if (activeItem) handleToggleDone(activeItem);
-    },
-    { when: () => shortcutsEnabled && Boolean(activeItem) }
-  );
-  useShortcut(
-    "r",
-    () => {
-      void refresh({ force: true });
-    },
-    { when: () => shortcutsEnabled }
+    "?",
+    () =>
+      setShortcutHelp(
+        shortcuts
+          .list()
+          .filter((s) => s.description)
+          .map((s) => ({ keys: s.keys, hint: s.hint, description: s.description ?? "" }))
+      ),
+    { description: "Show keyboard shortcuts" }
   );
 
   /* ---------------------------------------------------------------- render */
@@ -649,7 +630,15 @@ export function App() {
         }}
       />
 
-      <Toast toast={toast} onDismiss={dismissToast} />
+      <RowMenus
+        onOpen={handleOpenLink}
+        onPeek={setPeekItem}
+        onArchive={handleToggleDone}
+        onTogglePin={handleTogglePin}
+        onSnooze={handleSnooze}
+      />
+      <ShortcutHelpDialog shortcuts={shortcutHelp} onClose={() => setShortcutHelp(null)} />
+      <Toasts />
     </div>
   );
 }

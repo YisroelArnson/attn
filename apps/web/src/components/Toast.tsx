@@ -1,87 +1,66 @@
-import { useEffect, useRef, useState } from "react";
 import { type LucideIcon, X } from "lucide-react";
-import { usePresence } from "../hooks.js";
+import {
+  ToastAction,
+  ToastClose,
+  ToastDescription,
+  ToastRegion,
+  Toast as ToastRoot,
+  ToastTitle,
+  createToaster,
+} from "@ui-sdk/react/toast";
 
 export interface ToastData {
-  id: number;
   icon: LucideIcon;
   message: string;
+  /** The item the change applied to, shown muted after the message so stacked toasts can be told apart. */
+  detail?: string;
   /** Errors use the danger icon color and stay until dismissed or retried. */
   error?: boolean;
   action?: { label: string; onAction: () => void };
 }
 
 const TOAST_MS = 4000;
-const SWIPE_DISMISS_PX = 24;
 
-interface ToastProps {
-  toast: ToastData | null;
-  onDismiss: () => void;
+/** App-wide toast queue. Toasts stack, and each keeps its own action (Undo, Retry). */
+export const toaster = createToaster({ duration: TOAST_MS });
+
+export function showToast(data: ToastData): void {
+  toaster(data.message, {
+    description: data.detail,
+    type: data.error ? "error" : undefined,
+    duration: data.error ? Infinity : TOAST_MS,
+    action: data.action ? { label: data.action.label, onAction: () => data.action?.onAction() } : undefined,
+    data,
+  });
 }
 
-export function Toast({ toast, onDismiss }: ToastProps) {
-  const { rendered, closing } = usePresence(toast);
-  const [dragY, setDragY] = useState<number | null>(null);
-  const startYRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (!toast || toast.error) return;
-    const timer = window.setTimeout(onDismiss, TOAST_MS);
-    return () => window.clearTimeout(timer);
-  }, [toast, onDismiss]);
-
-  if (!rendered) return null;
-  const Icon = rendered.icon;
-
+export function Toasts() {
   return (
-    <div className="toast-layer" aria-live={rendered.error ? "assertive" : "polite"}>
-      <div
-        key={rendered.id}
-        className="toast"
-        role={rendered.error ? "alert" : "status"}
-        data-closing={closing}
-        data-error={Boolean(rendered.error)}
-        data-dragging={dragY !== null}
-        style={dragY !== null ? { transform: `translateY(${Math.min(0, dragY)}px)` } : undefined}
-        onPointerDown={(e) => {
-          if ((e.target as HTMLElement).closest("button")) return;
-          startYRef.current = e.clientY;
-          e.currentTarget.setPointerCapture(e.pointerId);
-        }}
-        onPointerMove={(e) => {
-          if (startYRef.current === null) return;
-          setDragY(e.clientY - startYRef.current);
-        }}
-        onPointerUp={() => {
-          const dismissed = dragY !== null && dragY < -SWIPE_DISMISS_PX;
-          startYRef.current = null;
-          setDragY(null);
-          if (dismissed) onDismiss();
-        }}
-        onPointerCancel={() => {
-          startYRef.current = null;
-          setDragY(null);
-        }}
-      >
-        <Icon className="toast-icon" size={15} strokeWidth={2} aria-hidden="true" />
-        <span className="toast-message">{rendered.message}</span>
-        {rendered.action ? (
-          <button
-            type="button"
-            className="toast-action"
-            onClick={() => {
-              rendered.action?.onAction();
-            }}
-          >
-            {rendered.action.label}
-          </button>
-        ) : null}
-        {rendered.error ? (
-          <button type="button" className="toast-dismiss" aria-label="Dismiss" onClick={onDismiss}>
-            <X size={14} strokeWidth={2} aria-hidden="true" />
-          </button>
-        ) : null}
-      </div>
-    </div>
+    <ToastRegion
+      toaster={toaster}
+      side="top"
+      align="center"
+      maxVisible={3}
+      aria-label="Notifications"
+      className="toast-region"
+    >
+      {(toast) => {
+        const data = toast.data as ToastData | undefined;
+        const Icon = data?.icon;
+        return (
+          <ToastRoot className="toast">
+            {Icon ? <Icon className="toast-icon" size={15} strokeWidth={2} aria-hidden="true" /> : null}
+            <ToastTitle className="toast-message" />
+            {data?.detail ? <ToastDescription className="toast-detail" /> : null}
+            {data?.action ? <ToastAction className="toast-action" /> : null}
+            {data?.error ? (
+              <ToastClose className="toast-dismiss" aria-label="Dismiss">
+                <X size={14} strokeWidth={2} aria-hidden="true" />
+              </ToastClose>
+            ) : null}
+          </ToastRoot>
+        );
+      }}
+    </ToastRegion>
   );
 }
